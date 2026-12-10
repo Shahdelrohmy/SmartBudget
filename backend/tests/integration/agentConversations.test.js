@@ -98,7 +98,7 @@ describe('saved agent conversations (history)', () => {
     expect(row.title.endsWith('…')).toBe(true);
   });
 
-  it('keeps the approval prompt, then clears it when the user decides', async () => {
+  it('keeps the pending state, and the user cannot approve or reject it', async () => {
     const a = await signUp(t.app);
     replies.push(
       ok({
@@ -108,42 +108,34 @@ describe('saved agent conversations (history)', () => {
         thread_id: 'thread-12345678',
         ticket_id: 'ESC-1',
         pending: { kind: 'expense', amount: 6000, category: 'Dining' },
-        reply: 'A human must approve it first.',
-      }),
-      ok({ status: 'ok', reply: 'Saved expense: Dining 6000' })
+        reply: 'An admin must approve it first.',
+      })
     );
     const { conversationId } = (
       await a.post('/api/v1/agent/chat', { message: 'Lunch 6000' }).expect(200)
     ).body;
 
-    let full = (
+    for (const approve of [true, false]) {
+      const res = await a
+        .post('/api/v1/agent/approve', {
+          thread_id: 'thread-12345678',
+          approve,
+          conversationId,
+        })
+        .expect(403);
+      expect(res.body.error.code).toBe('FORBIDDEN');
+    }
+    expect(received).toHaveLength(1); // only the chat: the agent was never asked
+
+    const full = (
       await a.get(`/api/v1/agent/conversations/${conversationId}`).expect(200)
     ).body;
+    expect(full.messages).toHaveLength(2);
     expect(full.messages[1]).toMatchObject({
       status: 'escalated',
       ticketId: 'ESC-1',
       pending: { amount: 6000, threadId: 'thread-12345678' },
     });
-
-    const res = await a
-      .post('/api/v1/agent/approve', {
-        thread_id: 'thread-12345678',
-        approve: true,
-        conversationId,
-      })
-      .expect(200);
-    expect(res.body.conversationId).toBe(conversationId);
-    expect(received[1].body).toEqual({
-      thread_id: 'thread-12345678',
-      approve: true,
-    });
-
-    full = (
-      await a.get(`/api/v1/agent/conversations/${conversationId}`).expect(200)
-    ).body;
-    expect(full.messages).toHaveLength(3);
-    expect(full.messages[1].pending).toBeNull();
-    expect(full.messages[2].text).toBe('Saved expense: Dining 6000');
   });
 
   it('does not save anything when the agent fails', async () => {

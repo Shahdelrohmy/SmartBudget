@@ -132,12 +132,46 @@ export async function recordExchange(userId, convo, userText, payload) {
   });
 }
 
-/** After a decision: drop the approve/reject buttons, then add the outcome. */
-export async function recordApproval(convo, threadId, payload) {
-  for (const m of convo.messages) {
-    if (m.pending?.threadId === threadId) m.pending = null;
+/**
+ * Puts an admin's reply or decision into the ticket owner's chat, so it reaches
+ * them where they asked. `userId` is the OWNER of the ticket, never the admin.
+ * A chat that was deleted (or is full) is skipped: the Tickets list still has it.
+ */
+export async function deliverToOwner(
+  userId,
+  ticketId,
+  text,
+  { settlesRequest = false } = {}
+) {
+  const convo = await AgentConversation.findOne({
+    user: userId,
+    'messages.ticketId': ticketId,
+  })
+    .select('_id')
+    .lean();
+  if (!convo) return false;
+
+  const own = { _id: convo._id, user: userId };
+  if (settlesRequest) {
+    // The request is no longer waiting.
+    await AgentConversation.updateOne(
+      own,
+      { $set: { 'messages.$[m].pending': null } },
+      { arrayFilters: [{ 'm.ticketId': ticketId }] }
+    );
   }
-  convo.messages.push(agentMessageFrom(payload));
-  await convo.save();
-  return convo;
+  const { modifiedCount } = await AgentConversation.updateOne(
+    { ...own, [`messages.${maxMessages - 1}`]: { $exists: false } },
+    {
+      $push: {
+        messages: {
+          role: 'agent',
+          text: text.slice(0, 4000),
+          status: 'admin_reply',
+          ticketId,
+        },
+      },
+    }
+  );
+  return modifiedCount === 1;
 }

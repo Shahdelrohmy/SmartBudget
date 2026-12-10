@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { validate } from '../../middleware/validate.js';
 import { aiLimiter } from '../../middleware/rateLimit.js';
-import { serviceUnavailable } from '../../lib/errors.js';
+import { forbidden, serviceUnavailable } from '../../lib/errors.js';
 import { SCOPE_CAPABILITIES } from '../../lib/scopes.js';
 import { User } from '../../models/User.js';
 import { AGENT_ADMIN_SCOPE, signAgentToken } from '../auth/tokens.js';
@@ -14,7 +14,6 @@ import {
   findOwned,
   getConversation,
   listConversations,
-  recordApproval,
   recordExchange,
 } from './conversations.service.js';
 
@@ -25,7 +24,7 @@ import {
  *                       takes its user id from here, never from model output.
  *                       The only /agent route an agent-scoped token may use.
  * - POST /agent/chat    (alias /agent/ask) browser → backend → agent proxy.
- * - POST /agent/approve resume a request that is waiting for human approval.
+ * - POST /agent/approve always 403: only an admin can approve (see /admin).
  * - GET  /agent/guard   budget-guard report.
  * - GET  /agent/tickets the signed-in user's own escalation tickets.
  * - GET/DELETE /agent/conversations[/:id]  saved chat history (per user).
@@ -67,7 +66,7 @@ agentRouter.post('/token', (req, res) => {
 export async function callAgent(
   userId,
   path,
-  { method = 'POST', body, token } = {}
+  { method = 'POST', body, token, headers } = {}
 ) {
   let upstream;
   try {
@@ -76,6 +75,7 @@ export async function callAgent(
       headers: {
         Authorization: `Bearer ${token ?? signAgentToken(userId)}`,
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(env.AGENT_PROXY_TIMEOUT_MS),
@@ -94,11 +94,6 @@ export async function callAgent(
 const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid conversation id');
 const ChatBody = z.object({
   message: z.string().trim().min(1).max(2000),
-  conversationId: objectId.optional(),
-});
-const ApproveBody = z.object({
-  thread_id: z.string().min(8).max(64),
-  approve: z.boolean(),
   conversationId: objectId.optional(),
 });
 const IdParams = z.object({ id: objectId });
@@ -127,25 +122,11 @@ const chat = async (req, res) => {
 agentRouter.post('/chat', validate({ body: ChatBody }), aiLimiter, chat);
 agentRouter.post('/ask', validate({ body: ChatBody }), aiLimiter, chat);
 
-agentRouter.post(
-  '/approve',
-  validate({ body: ApproveBody }),
-  async (req, res) => {
-    const { thread_id, approve, conversationId } = req.valid.body;
-    const convo = conversationId
-      ? await findOwned(req.userId, conversationId)
-      : null;
-    if (convo) assertRoom(convo, 1);
-
-    const { status, payload } = await callAgent(req.userId, '/agent/approve', {
-      body: { thread_id, approve },
-    });
-    if (status !== 200 || !convo) return res.status(status).json(payload);
-
-    await recordApproval(convo, thread_id, payload);
-    res.json({ ...payload, conversationId: String(convo._id) });
-  }
-);
+// Users can never approve their own requests. Refused here, before the agent
+// is called; admins decide through /admin/tickets/:ticketId/approve|reject.
+agentRouter.post('/approve', () => {
+  throw forbidden('Only an admin can approve or reject a request.');
+});
 
 agentRouter.get('/guard', async (req, res) => {
   const { status, payload } = await callAgent(req.userId, '/agent/guard', {
