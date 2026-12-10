@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from . import escalation
 from .textutil import extract_amounts, fold, is_arabic, to_ascii_digits
 
-INTENTS = ("log_transaction", "ask_money", "budget_guard", "clarify", "other")
+INTENTS = ("log_transaction", "ask_money", "budget_guard", "clarify", "smalltalk", "other")
 
 QUESTION_RE = re.compile(
     r"[?؟]|\b(how much|how many|what|can i|could i|should i|do i|am i|will i|is it|where|when|which)\b"
@@ -54,6 +54,23 @@ SURPLUS_RE = re.compile(r"surplus|under budget|left in|saved|فايض|وفرت|�
 DAILY_RE = re.compile(r"\b(per day|daily|a day|today)\b|يوميا|في اليوم|النهارده|كل يوم")
 YESTERDAY_RE = re.compile(r"yesterday|امبارح|مبارح|اول امس")
 
+# Greetings, thanks and "what can you do?": answered with a fixed message, never a ticket.
+GREETING_RE = re.compile(
+    r"\b(hi+|hello+|hey+|yo|good\s+(morning|afternoon|evening)|how\s+are\s+you|how\s+r\s+u|what'?s\s+up|sup)\b"
+    r"|ازيك|ازيكو|اهلا|اهلين|مرحبا|مرحبتين|هاي|هلا|السلام\s+عليكم|سلام|صباح\s+(الخير|النور)|مساء\s+(الخير|النور)"
+    r"|عامل\s+ايه|عامله\s+ايه|اخبارك|ايه\s+الاخبار|الو"
+)
+THANKS_RE = re.compile(r"\b(thanks?|thank\s+you|thx|ty)\b|شكرا|متشكر|تسلم|مشكور")
+BYE_RE = re.compile(r"\b(bye|goodbye|see\s+you)\b|باي|مع\s+السلامه|سلام\s+عليكم\s+ورحمه")
+HELP_RE = re.compile(
+    r"^\s*(help|help\s+me)\s*$|what\s+can\s+you\s+do|how\s+do\s+you\s+work|how\s+to\s+use"
+    r"|بتعمل\s+ايه|تعمل\s+ايه|تقدر\s+تعمل\s+ايه|مساعده|ساعدني|ازاي\s+استخدمك"
+)
+# Asking for general advice is outside tier-1 (logging + budget questions): it goes to a human.
+ADVICE_RE = re.compile(
+    r"\b(advice|advise|tips?|recommend\w*|suggest\w*|guidance)\b|نصيحه|نصايح|انصحني|اقترح|توصيه|توصيات"
+)
+
 EXPENSE_CATEGORIES = {
     "Dining": r"lunch|dinner|breakfast|coffee|restaurant|cafe|pizza|burger|sandwich|takeout|dining|food|بيتزا|برجر|شاي|غدا|غداء|عشا|عشاء|فطار|فطور|قهوه|اكل|مطعم|كافيه|ساندوتش|اكلات",
     "Groceries": r"grocer\w*|supermarket|market|hypermarket|vegetables|fruit|سوبر ?ماركت|خضار|فاكهه|بقاله|هايبر|بقالة",
@@ -81,6 +98,36 @@ class Classification:
     confidence: float
     tier: str = "rules"
     reason: str | None = None  # set when a fixed escalation rule already decided
+
+
+def smalltalk_kind(text: str) -> str | None:
+    """"greeting" | "thanks" | "bye" | "help" for a short message with no amount and no money talk, else None."""
+    f = fold(text)
+    if extract_amounts(text) or len(f.split()) > 6 or MONEY_RE.search(f):
+        return None
+    if HELP_RE.search(f):
+        return "help"
+    if THANKS_RE.search(f):
+        return "thanks"
+    if BYE_RE.search(f):
+        return "bye"
+    if GREETING_RE.search(f):
+        return "greeting"
+    return None
+
+
+_FILLER = {
+    "spent", "paid", "bought", "got", "for", "on", "i", "a", "an", "the", "my", "and", "yesterday", "today",
+    "egp", "usd", "eur", "le", "l", "e", "pound", "pounds", "dollar", "dollars", "euro", "euros",
+    "صرفت", "دفعت", "اشتريت", "جبت", "ب", "علي", "على", "في", "ف", "ل", "من", "و", "انا", "جنيه", "جنيها",
+    "دولار", "ريال", "يورو", "امبارح", "مبارح", "النهارده", "انهارده", "اليوم",
+}
+
+
+def has_description(text: str) -> bool:
+    """True if the message says what the money was for, beyond verbs, numbers and currency words."""
+    f = re.sub(r"[\d.,]+", " ", fold(text))
+    return any(tok not in _FILLER for tok in re.findall(r"[a-z\u0621-\u064a]+", f))
 
 
 def category_of(text: str, kind: str = "expense") -> str | None:
@@ -114,12 +161,18 @@ def classify_by_rules(text: str) -> Classification:
     if escalation.is_out_of_scope(text):
         return Classification("other", 0.95, reason="out_of_scope")
 
+    kind = smalltalk_kind(text)
+    if kind:
+        return Classification("smalltalk", 0.95)
+
     if LIST_RE.search(f):
         return Classification("ask_money", 0.92)
     if GUARD_RE.search(f):
         return Classification("budget_guard", 0.92)
     if CUTBACK_RE.search(f):
         return Classification("ask_money", 0.9)
+    if ADVICE_RE.search(f) and not extract_amounts(text):  # "tip 5" is a gratuity, not a request
+        return Classification("other", 0.95, reason="out_of_scope")
 
     amounts = extract_amounts(text)
     asks = bool(QUESTION_RE.search(f))

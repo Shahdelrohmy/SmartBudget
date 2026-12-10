@@ -7,7 +7,7 @@ from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import budget_guard, observability
+from . import budget_guard, observability, tickets
 from .config import get_settings
 from .errors import (AgentError, AuthError, BackendRejected, BackendUnavailable, CircuitOpen, LLMUnavailable,
                      PermissionDenied)
@@ -79,6 +79,13 @@ def guard(authorization: str | None = Header(None)):
     ctx = _auth(authorization)
     with use_context(ctx):
         return budget_guard.run().model_dump()
+
+
+@app.get("/agent/tickets")
+def my_tickets(authorization: str | None = Header(None)):
+    """The caller's own escalation tickets (never anyone else's)."""
+    ctx = _auth(authorization)
+    return {"tickets": tickets.list_for_user(ctx.user_id)}
 
 
 @app.get("/health")

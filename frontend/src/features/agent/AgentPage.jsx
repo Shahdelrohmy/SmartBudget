@@ -6,6 +6,7 @@ import {
   History,
   Loader2,
   MessageSquarePlus,
+  Ticket,
   SendHorizontal,
   UserRound,
   Wrench,
@@ -33,6 +34,7 @@ import {
   useDeleteConversations,
 } from './api';
 import { ConversationList } from './ConversationList';
+import { TicketsDialog } from './TicketsDialog';
 
 const EXAMPLES = [
   'Lunch 120',
@@ -148,6 +150,7 @@ export function AgentPage() {
   const [conversationId, setConversationId] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [showTickets, setShowTickets] = useState(false);
   const chat = useAgentChat();
   const approval = useAgentApproval();
   const history = useConversations();
@@ -276,6 +279,9 @@ export function AgentPage() {
             >
               <History /> History
             </Button>
+            <Button variant="outline" onClick={() => setShowTickets(true)}>
+              <Ticket /> Tickets
+            </Button>
             <Button variant="outline" disabled={busy} onClick={newChat}>
               <MessageSquarePlus /> New chat
             </Button>
@@ -357,6 +363,7 @@ export function AgentPage() {
           </CardFooter>
         </Card>
       </div>
+      <TicketsDialog open={showTickets} onOpenChange={setShowTickets} />
     </div>
   );
 }

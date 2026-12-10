@@ -84,7 +84,7 @@ def test_llm_down_during_classification_escalates(ctx_a, fake):
         def classify(self, *a):
             raise LLMUnavailable("down")
     set_llm(Down())
-    assert run_chat(ctx_a, "hello there")["reason"] == "llm_unavailable"
+    assert run_chat(ctx_a, "blorp zing")["reason"] == "llm_unavailable"
 
 
 def test_numbers_without_a_tool_result_are_rejected(ctx_a, fake):
@@ -121,7 +121,7 @@ def test_tier_share_is_logged(ctx_a, fake):
     run_chat(ctx_a, "Lunch 120")                      # rules only
     run_chat(ctx_a, "Lunch 121")                      # rules only
     run_chat(ctx_a, "How much did I spend?")          # main phrases
-    run_chat(ctx_a, "hello there")                    # small model tried, then escalated
+    run_chat(ctx_a, "blorp zing")                    # small model tried, then escalated
     share = observability.tier_share()
     assert share["total"] == 4
     assert (share["rules"]["requests"], share["fast"]["requests"], share["main"]["requests"]) == (2, 1, 1)

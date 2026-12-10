@@ -5,8 +5,10 @@ import { invalidateFinancialData, keys, queryClient } from '@/lib/queryClient';
 // Chat goes browser → backend (/api/v1/agent/*, behind normal sign-in) → agent
 // service. The browser never talks to the agent or holds an agent token.
 // The backend also saves every exchange, so history lives on the server.
-const refreshHistory = () =>
+const refreshHistory = () => {
   queryClient.invalidateQueries({ queryKey: keys.agentConversations });
+  queryClient.invalidateQueries({ queryKey: keys.agentTickets }); // a reply may have opened a ticket
+};
 
 export function useAgentChat() {
   return useMutation({
@@ -57,5 +59,16 @@ export function useDeleteConversations() {
     mutationFn: (id) =>
       api.delete(id ? `/agent/conversations/${id}` : '/agent/conversations'),
     onSuccess: refreshHistory,
+  });
+}
+
+/** The user's own escalation tickets, newest first (loaded when the dialog opens). */
+export function useTickets(enabled) {
+  return useQuery({
+    queryKey: keys.agentTickets,
+    queryFn: () => api.get('/agent/tickets'),
+    select: (data) => data.tickets,
+    enabled,
+    staleTime: 0,
   });
 }

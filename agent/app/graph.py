@@ -60,6 +60,7 @@ class State(TypedDict, total=False):
     reply: str
     status: str
     ticket_id: str | None
+    clarify_kind: str | None
 
 
 # --------------------------------------------------------------------------- #
@@ -144,15 +145,39 @@ def route_intent(state: State) -> str:
     if state.get("escalation_reason"):
         return "escalate"
     return {"log_transaction": "parse_note", "ask_money": "agent_loop", "budget_guard": "guard_report",
-            "clarify": "clarify"}.get(state["intent"], "escalate")
+            "clarify": "clarify", "smalltalk": "smalltalk"}.get(state["intent"], "escalate")
 
 
 def clarify(state: State) -> dict:
-    """The message names something but no amount ("Lunch"). Ask instead of escalating; nothing is written."""
+    """The message is missing the amount ("Lunch") or what it was for ("spent 74"). Ask instead of
+    escalating or guessing; nothing is written."""
     ar = _ar(state)
-    return {"status": "needs_info",
-            "reply": "كام المبلغ؟ اكتبه مع الوصف، مثلا: غدا 120." if ar else
-                     "How much was it? Send it with the amount, for example: Lunch 120."}
+    if state.get("clarify_kind") == "category":
+        reply = ("على إيه صرفت المبلغ ده؟ اكتبه مع الوصف، مثلا: صرفت 74 على المواصلات." if ar else
+                 "What was it for? Send it with a short description, for example: Spent 74 on transport.")
+    else:
+        reply = ("كام المبلغ؟ اكتبه مع الوصف، مثلا: غدا 120." if ar else
+                 "How much was it? Send it with the amount, for example: Lunch 120.")
+    return {"status": "needs_info", "reply": reply}
+
+
+def smalltalk(state: State) -> dict:
+    """Greetings, thanks and "what can you do?": a fixed reply, no tools, no model, no ticket."""
+    ar = _ar(state)
+    kind = nlp.smalltalk_kind(state["clean"])
+    if kind == "thanks":
+        reply = ("العفو! لو عندك مصروف تسجله أو سؤال عن ميزانيتك أنا موجود." if ar else
+                 "You're welcome! Tell me if there's anything to log or ask about your budget.")
+    elif kind == "bye":
+        reply = "مع السلامة!" if ar else "Bye! Come back any time."
+    elif ar:
+        reply = (("أهلا! أنا مساعد SmartBudget. " if kind == "greeting" else "") +
+                 "اكتبلي صرفت إيه (مثلا: غدا 120) أو اسألني عن ميزانيتك (مثلا: صرفت كام على المواصلات؟).")
+    else:
+        reply = (("Hi! I'm the SmartBudget assistant. " if kind == "greeting" else "") +
+                 "Tell me what you spent (for example: Lunch 120) or ask about your budget "
+                 "(for example: How much did I spend on transport?).")
+    return {"status": "ok", "reply": reply}
 
 
 def parse_note(state: State) -> dict:
@@ -164,6 +189,9 @@ def parse_note(state: State) -> dict:
     parsed = nlp.parse_transactions(text)
     if not parsed or len(parsed) > nlp.MAX_ITEMS:
         return _escalate("low_confidence")  # numbers we cannot attribute: a human decides
+    # "spent 74" says nothing about what it was for: ask, do not guess "Other".
+    if any(p.kind == "expense" and p.category is None and not nlp.has_description(p.note) for p in parsed):
+        return {"clarify_kind": "category"}
     out: dict = {}
     items = []
     for p in parsed:
@@ -192,6 +220,12 @@ def check_risk(state: State) -> dict:
                               request_id=state.get("request_id"), status="pending_approval",
                               detail={"amounts": [i["amount"] for i in state["items"]], "items": len(state["items"])})
     return {"needs_approval": True, "ticket_id": esc.ticket_id}
+
+
+def route_parse(state: State) -> str:
+    if state.get("escalation_reason"):
+        return "escalate"
+    return "clarify" if state.get("clarify_kind") else "check_risk"
 
 
 def route_risk(state: State) -> str:
@@ -401,7 +435,7 @@ def escalate_node(state: State) -> dict:
 def build_graph(checkpointer=None):
     g = StateGraph(State)
     for name, fn in [("sanitize_input", sanitize_input), ("classify_intent", classify_intent),
-                     ("parse_note", parse_note), ("clarify", clarify), ("guard_report", guard_report), ("check_risk", check_risk),
+                     ("parse_note", parse_note), ("clarify", clarify), ("smalltalk", smalltalk), ("guard_report", guard_report), ("check_risk", check_risk),
                      ("await_human_approval", await_human_approval), ("save_transaction", save_transaction),
                      ("budget_guard", budget_guard_node), ("agent_loop", agent_loop),
                      ("compose_reply", compose_reply), ("escalate", escalate_node)]:
@@ -409,10 +443,11 @@ def build_graph(checkpointer=None):
     g.add_edge(START, "sanitize_input")
     g.add_conditional_edges("sanitize_input", _after("classify_intent"), ["classify_intent", "escalate"])
     g.add_conditional_edges("classify_intent", route_intent,
-                            ["parse_note", "agent_loop", "guard_report", "clarify", "escalate"])
+                            ["parse_note", "agent_loop", "guard_report", "clarify", "smalltalk", "escalate"])
     g.add_edge("clarify", END)
+    g.add_edge("smalltalk", END)
     g.add_conditional_edges("guard_report", _after("compose_reply"), ["compose_reply", "escalate"])
-    g.add_conditional_edges("parse_note", _after("check_risk"), ["check_risk", "escalate"])
+    g.add_conditional_edges("parse_note", route_parse, ["check_risk", "clarify", "escalate"])
     g.add_conditional_edges("check_risk", route_risk, ["await_human_approval", "save_transaction", "escalate"])
     g.add_conditional_edges("await_human_approval", route_approval, ["save_transaction", "compose_reply"])
     g.add_conditional_edges("save_transaction", _after("budget_guard"), ["budget_guard", "escalate"])

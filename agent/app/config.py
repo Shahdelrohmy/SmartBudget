@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     llm_num_ctx: int = 2048
     llm_ollama_options: str = "auto"
 
+    # Optional Slack-compatible webhook that is pinged for every escalation (ticket id + reason only).
+    escalation_webhook_url: str = ""
+    escalation_webhook_timeout_s: float = 3.0
+
     high_risk_amount: float = 5000.0
     confidence_threshold: float = 0.7
     max_tool_calls: int = Field(5, ge=1)

@@ -24,6 +24,14 @@ Added for the agent: `POST /agent/chat` (alias `/agent/ask`), `POST /agent/appro
 Chat history (saved by the Node backend in MongoDB, per user): `GET /agent/conversations`, `GET /agent/conversations/:id`, `DELETE /agent/conversations/:id`, `DELETE /agent/conversations`. `POST /agent/chat` and `/agent/approve` take an optional `conversationId` and return it; omit it to start a new chat.
 `GET /ai/usage` does **not** exist in this backend (the nearest is `GET /ai/status`), so nothing here depends on it.
 
+### Greetings, "what was it for?" and tickets
+
+* **Greetings, thanks, "what can you do?"** get a fixed friendly reply from the rules tier: no model, no tools, no ticket.
+* **Advice requests** ("give me advice") are outside tier-1 and go to a human as `out_of_scope`. A message with an amount ("tip 5") is not treated as advice.
+* **"spent 74"** (no description) is not guessed as "Other": the agent asks *what it was for* and saves nothing until you answer with a description ("Spent 74 on transport"). One undescribed item in a batch holds the whole batch.
+* **Tickets.** Every escalation writes a ticket row to the audit log. `GET /agent/tickets` (proxied as `GET /api/v1/agent/tickets`) returns the caller's own tickets with a status: `open` (sent to a human), `pending_approval`, `approved`, `rejected`. The Agent page has a **Tickets** button for it.
+* **Notifying a human.** There is no admin inbox (the app has no roles). Set `ESCALATION_WEBHOOK_URL` in `agent/.env` to a Slack-compatible incoming webhook and every escalation posts `ticket id, reason, user id` there. It never includes the user's message, runs in the background, times out after 3 s and can never fail a request. Pending approvals do not ping it (the user approves those themselves).
+
 ### Chat history
 
 The Agent page keeps past chats like other AI apps: a list grouped by Today / Yesterday / Previous 7 days / Older, **New chat**, open, delete one, delete all.

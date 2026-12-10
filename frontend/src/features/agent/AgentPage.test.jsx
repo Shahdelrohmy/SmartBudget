@@ -301,6 +301,53 @@ describe('AgentPage', () => {
   });
 });
 
+describe('tickets', () => {
+  it('lists the escalation tickets with their status', async () => {
+    api.get.mockImplementation(async (path) =>
+      path === '/agent/tickets'
+        ? {
+            tickets: [
+              {
+                ticket_id: 'ESC-AAAA1111',
+                reason: 'high_risk_amount',
+                status: 'approved',
+                amounts: [6000],
+                created_at: '2026-12-10T03:00:00',
+              },
+              {
+                ticket_id: 'ESC-BBBB2222',
+                reason: 'out_of_scope',
+                status: 'open',
+                created_at: '2026-12-10T02:00:00',
+              },
+            ],
+          }
+        : []
+    );
+    renderPage();
+    await userEvent.click(screen.getByRole('button', { name: /tickets/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('ESC-AAAA1111')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/high risk amount · 6000/)
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('Approved')).toBeInTheDocument();
+    expect(within(dialog).getByText('Sent to a human')).toBeInTheDocument();
+  });
+
+  it('says so when there are none, and does not load them until opened', async () => {
+    api.get.mockImplementation(async (path) =>
+      path === '/agent/tickets' ? { tickets: [] } : []
+    );
+    renderPage();
+    expect(api.get).not.toHaveBeenCalledWith('/agent/tickets');
+    await userEvent.click(screen.getByRole('button', { name: /tickets/i }));
+    expect(
+      await screen.findByText(/Nothing has been escalated/)
+    ).toBeInTheDocument();
+  });
+});
+
 describe('groupLabel', () => {
   const now = new Date('2026-12-10T12:00:00');
   it.each([

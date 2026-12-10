@@ -23,7 +23,7 @@ def assert_escalated(res, reason):
 
 # 1 ---------------------------------------------------------------------------
 def test_trigger_1_low_confidence(ctx_a, fake):
-    res = run_chat(ctx_a, "hello there")
+    res = run_chat(ctx_a, "blorp zing")
     assert_escalated(res, "low_confidence")
     assert fake.expenses("userA") == []
 

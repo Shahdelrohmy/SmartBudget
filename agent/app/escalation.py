@@ -1,9 +1,13 @@
 """Fixed escalation rules. Plain code: the LLM cannot talk its way past them."""
 from __future__ import annotations
 
+import logging
 import re
+import threading
 import uuid
 from dataclasses import dataclass
+
+import httpx
 
 from . import audit
 from .config import get_settings
@@ -93,6 +97,29 @@ def reason_text(reason: str, arabic: bool) -> str:
     return table.get(reason, table["low_confidence"])
 
 
+log = logging.getLogger("smartbudget.agent.escalation")
+
+
+def _post_webhook(url: str, payload: dict, timeout: float) -> None:
+    try:
+        httpx.post(url, json=payload, timeout=timeout).raise_for_status()
+    except Exception as e:  # a broken webhook must never break (or slow) the user's request
+        log.warning("escalation webhook failed: %s", type(e).__name__)
+
+
+def _spawn(fn, *args) -> None:
+    threading.Thread(target=fn, args=args, daemon=True).start()
+
+
+def _notify(ticket: str, reason: str, user_id: str | None) -> None:
+    """Tell a human, if a webhook is configured. Ticket id and reason only: never the user's message."""
+    s = get_settings()
+    if not s.escalation_webhook_url:
+        return
+    text = f"SmartBudget escalation {ticket}: {reason} (user {user_id or 'unknown'})"
+    _spawn(_post_webhook, s.escalation_webhook_url, {"text": text}, s.escalation_webhook_timeout_s)
+
+
 def escalate(*, user_id: str | None, reason: str, request_id: str | None, detail: dict | None = None,
              status: str = "escalated") -> Escalation:
     """Create a ticket and write it to the audit log."""
@@ -102,4 +129,6 @@ def escalate(*, user_id: str | None, reason: str, request_id: str | None, detail
         args={"reason": reason, "ticket_id": ticket, **(detail or {})},
         result_status=status, latency_ms=0, request_id=request_id,
     )
+    if status == "escalated":  # a pending approval is for the user themselves, not for a reviewer
+        _notify(ticket, reason, user_id)
     return Escalation(status=status, reason=reason, ticket_id=ticket)

@@ -291,3 +291,28 @@ describe('saved agent conversations (history)', () => {
     expect(await AgentConversation.countDocuments({})).toBe(0);
   });
 });
+
+describe('GET /agent/tickets', () => {
+  it("asks the agent with the caller's own agent token and relays the list", async () => {
+    const a = await signUp(t.app);
+    replies.push(
+      ok({
+        tickets: [
+          { ticket_id: 'ESC-1', reason: 'out_of_scope', status: 'open' },
+        ],
+      })
+    );
+    const res = await a.get('/api/v1/agent/tickets').expect(200);
+    expect(res.body.tickets[0].ticket_id).toBe('ESC-1');
+    expect(received[0].url).toBe('/agent/tickets');
+  });
+
+  it('needs sign-in and is closed to agent-scoped tokens', async () => {
+    const a = await signUp(t.app);
+    await request(t.app).get('/api/v1/agent/tickets').expect(401);
+    await request(t.app)
+      .get('/api/v1/agent/tickets')
+      .set('Authorization', `Bearer ${signAgentToken(a.user.id)}`)
+      .expect(403);
+  });
+});

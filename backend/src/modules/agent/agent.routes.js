@@ -26,6 +26,7 @@ import {
  * - POST /agent/chat    (alias /agent/ask) browser → backend → agent proxy.
  * - POST /agent/approve resume a request that is waiting for human approval.
  * - GET  /agent/guard   budget-guard report.
+ * - GET  /agent/tickets the signed-in user's own escalation tickets.
  * - GET/DELETE /agent/conversations[/:id]  saved chat history (per user).
  * - POST /agent/token   mint the caller's own agent token (demos, scripts).
  *
@@ -135,6 +136,14 @@ agentRouter.post(
 
 agentRouter.get('/guard', async (req, res) => {
   const { status, payload } = await callAgent(req.userId, '/agent/guard', {
+    method: 'GET',
+  });
+  res.status(status).json(payload);
+});
+
+// The caller's own escalation tickets (the agent filters by the token's user).
+agentRouter.get('/tickets', async (req, res) => {
+  const { status, payload } = await callAgent(req.userId, '/agent/tickets', {
     method: 'GET',
   });
   res.status(status).json(payload);

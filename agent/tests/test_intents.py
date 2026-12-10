@@ -50,7 +50,7 @@ def test_fixed_keyword_rules_win(text, reason):
 
 
 def test_ambiguous_text_has_low_confidence():
-    assert classify_by_rules("hello there").confidence < 0.7
+    assert classify_by_rules("blorp zing").confidence < 0.7
     assert classify_by_rules("Lunch 120 and 50 something 7 else").confidence < 0.7  # numbers we cannot attribute
 
 
