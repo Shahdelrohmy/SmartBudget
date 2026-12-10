@@ -40,6 +40,7 @@ export const keys = {
   insights: ['insights'],
   agentConversations: ['agent-conversations'],
   agentTickets: ['agent-tickets'],
+  agentReplies: (id) => ['agent-replies', id],
 };
 
 /** Anything that changes money data invalidates every derived view. */

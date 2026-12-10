@@ -115,3 +115,49 @@ describe('AdminPage', () => {
     ).toBeInTheDocument();
   });
 });
+
+describe('AdminPage approvals', () => {
+  const pending = (userId) => ({
+    total: 1,
+    counts: { pending_approval: 1 },
+    tickets: [
+      {
+        ticket_id: 'ESC-CCCC3333',
+        user_id: userId,
+        reason: 'high_risk_amount',
+        status: 'pending_approval',
+        lines: [{ kind: 'expense', amount: 6000, category: 'Dining' }],
+        created_at: '2026-12-10T03:00:00',
+      },
+    ],
+  });
+
+  it.each([
+    ['Approve', 'approve', 'approved'],
+    ['Reject', 'reject', 'rejected'],
+  ])('%s sends the decision', async (label, action, status) => {
+    currentUser = { id: 'admin-1', isAdmin: true };
+    api.get.mockResolvedValue(pending('user-1'));
+    api.post.mockResolvedValue({ status });
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', { name: label }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: label }));
+
+    expect(api.post).toHaveBeenCalledWith(
+      `/admin/tickets/ESC-CCCC3333/${action}`,
+      {}
+    );
+  });
+
+  it("offers no buttons for the admin's own request", async () => {
+    currentUser = { id: 'admin-1', isAdmin: true };
+    api.get.mockResolvedValue(pending('admin-1'));
+    renderPage();
+    expect(
+      await screen.findByText(/another admin decides/)
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+});

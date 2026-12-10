@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider } from '@/components/common/ConfirmDialog';
@@ -84,35 +84,61 @@ describe('AgentPage', () => {
     expect(screen.getByText(/ESC-1234ABCD/)).toBeInTheDocument();
   });
 
-  it('lets the user approve a pending high-risk transaction', async () => {
-    api.post
-      .mockResolvedValueOnce({
-        status: 'escalated',
-        reason: 'high_risk_amount',
-        awaiting_approval: true,
-        thread_id: 'thread-12345678',
-        ticket_id: 'ESC-AAAA1111',
-        pending: { kind: 'expense', amount: 6000, category: 'Dining' },
-        reply: 'A human must approve it first.',
-        tool_calls: [],
-      })
-      .mockResolvedValueOnce({
-        status: 'ok',
-        reply: 'Saved expense: Dining 6,000 EGP',
-        tool_calls: [{ tool: 'add_transaction', status: 'ok' }],
-      });
+  it('shows a high-risk request as waiting for an admin, with no way to approve it', async () => {
+    api.post.mockResolvedValueOnce({
+      status: 'escalated',
+      reason: 'high_risk_amount',
+      awaiting_approval: true,
+      thread_id: 'thread-12345678',
+      ticket_id: 'ESC-AAAA1111',
+      pending: { kind: 'expense', amount: 6000, category: 'Dining' },
+      reply: 'An admin must approve it first.',
+      tool_calls: [],
+    });
     renderPage();
     await send('Lunch 6000');
-    await userEvent.click(
-      await screen.findByRole('button', { name: /approve/i })
+
+    expect(
+      await screen.findByText(/Waiting for an admin to approve/)
+    ).toHaveTextContent('6000');
+    expect(
+      screen.queryByRole('button', { name: /approve|reject/i })
+    ).toBeNull();
+  });
+
+  it('shows the admin reply in the open chat when it arrives', async () => {
+    const chats = { c9: { id: 'c9', messages: [] } };
+    mockHistory([], chats);
+    api.post.mockResolvedValueOnce({
+      status: 'escalated',
+      reason: 'out_of_scope',
+      ticket_id: 'ESC-AAAA1111',
+      reply: 'Passed to a human.',
+      conversationId: 'c9',
+    });
+    renderPage();
+    await send('give me advice');
+    await screen.findByText('Passed to a human.');
+
+    chats.c9 = {
+      id: 'c9',
+      messages: [
+        {
+          id: 'r1',
+          role: 'agent',
+          status: 'admin_reply',
+          ticketId: 'ESC-AAAA1111',
+          text: 'Reply from support: try Savings.',
+        },
+      ],
+    };
+    await act(() =>
+      queryClient.refetchQueries({ queryKey: ['agent-replies'] })
     );
 
-    expect(api.post).toHaveBeenLastCalledWith('/agent/approve', {
-      thread_id: 'thread-12345678',
-      approve: true,
-    });
-    expect(await screen.findByText(/Saved expense/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /approve/i })).toBeNull();
+    expect(await screen.findByText(/try Savings/)).toBeInTheDocument();
+    expect(screen.getByText(/From an admin/)).toHaveTextContent('ESC-AAAA1111');
+    expect(screen.getByText('give me advice')).toBeInTheDocument();
   });
 
   it('shows service errors in the conversation instead of crashing', async () => {
@@ -130,7 +156,7 @@ describe('AgentPage', () => {
       expect(await screen.findByText(/No saved chats yet/)).toBeInTheDocument();
     });
 
-    it('lists saved chats and opens one, restoring its messages and approval prompt', async () => {
+    it('lists saved chats and opens one, restoring its messages and pending state', async () => {
       mockHistory(saved, {
         c1: {
           id: 'c1',
@@ -163,7 +189,8 @@ describe('AgentPage', () => {
 
       expect(await screen.findByText('Lunch 6000')).toBeInTheDocument();
       expect(screen.getByText(/ESC-OLD1/)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /approve/i })).toBeVisible();
+      expect(screen.getByText(/Waiting for an admin/)).toBeVisible();
+      expect(screen.queryByRole('button', { name: /approve/i })).toBeNull();
       expect(screen.queryByText(/^Hi! Tell me/)).toBeNull();
     });
 
@@ -203,29 +230,6 @@ describe('AgentPage', () => {
       await screen.findByText('third');
       expect(api.post).toHaveBeenNthCalledWith(3, '/agent/chat', {
         message: 'three',
-      });
-    });
-
-    it('sends the conversation id with an approval', async () => {
-      api.post
-        .mockResolvedValueOnce({
-          status: 'escalated',
-          awaiting_approval: true,
-          thread_id: 'thread-12345678',
-          pending: { kind: 'expense', amount: 6000, category: 'Dining' },
-          reply: 'Needs approval.',
-          conversationId: 'c9',
-        })
-        .mockResolvedValueOnce({ status: 'ok', reply: 'Saved.' });
-      renderPage();
-      await send('Lunch 6000');
-      await userEvent.click(
-        await screen.findByRole('button', { name: /approve/i })
-      );
-      expect(api.post).toHaveBeenLastCalledWith('/agent/approve', {
-        thread_id: 'thread-12345678',
-        approve: true,
-        conversationId: 'c9',
       });
     });
 

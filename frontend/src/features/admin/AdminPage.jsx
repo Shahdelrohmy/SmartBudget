@@ -23,14 +23,15 @@ import {
 } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { useCurrentUser } from '@/features/auth/hooks';
-import { useAdminTickets, useResolveTicket } from './api';
+import { useAdminTickets, useDecideTicket, useResolveTicket } from './api';
 
 export const STATUS_LABEL = {
   open: 'Open',
-  pending_approval: 'Waiting for user',
+  pending_approval: 'Waiting for approval',
   approved: 'Approved',
   rejected: 'Rejected',
   resolved: 'Resolved',
+  failed: 'Not saved',
 };
 const FILTERS = [
   'open',
@@ -38,6 +39,7 @@ const FILTERS = [
   'approved',
   'rejected',
   'resolved',
+  'failed',
 ];
 
 const when = (ts) => {
@@ -94,10 +96,86 @@ function ResolveDialog({ ticket, onClose }) {
   );
 }
 
+const itemText = (line) =>
+  [line.kind, line.amount, line.category, line.note, line.date]
+    .filter(Boolean)
+    .join(' · ');
+
+const VERB = { approve: 'Approve', reject: 'Reject' };
+
+function DecisionDialog({ ticket, action, onClose }) {
+  const decide = useDecideTicket();
+  const [note, setNote] = useState('');
+  const submit = (event) => {
+    event.preventDefault();
+    decide.mutate(
+      { ticketId: ticket.ticket_id, action, note: note.trim() },
+      {
+        onSuccess: (data) => {
+          if (data.status === 'failed') {
+            toast.error(`${ticket.ticket_id} approved, but it was not saved`);
+          } else {
+            toast.success(`${ticket.ticket_id} ${data.status}`);
+          }
+          onClose();
+        },
+        onError: (error) => toast.error(error.message),
+      }
+    );
+  };
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <form onSubmit={submit} className="space-y-4">
+          <DialogHeader>
+            <DialogTitle>
+              {VERB[action]} {ticket.ticket_id}
+            </DialogTitle>
+            <DialogDescription>
+              {action === 'approve'
+                ? 'The transaction is saved in the account of the user who asked.'
+                : 'Nothing will be saved.'}{' '}
+              The user sees the decision and your note.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="text-sm">
+            {ticket.lines?.map((line, i) => (
+              <li key={i} dir="auto">
+                {itemText(line)}
+              </li>
+            ))}
+          </ul>
+          <Textarea
+            aria-label="Note to the user (optional)"
+            placeholder="Note to the user (optional)"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={500}
+            rows={3}
+          />
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant={action === 'reject' ? 'destructive' : 'default'}
+              disabled={decide.isPending}
+            >
+              {VERB[action]}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function AdminPage() {
   const user = useCurrentUser();
   const [status, setStatus] = useState(null);
   const [resolving, setResolving] = useState(null);
+  const [deciding, setDeciding] = useState(null);
   const tickets = useAdminTickets(status, Boolean(user?.isAdmin));
 
   if (user && !user.isAdmin) {
@@ -116,7 +194,7 @@ export function AdminPage() {
         description="Escalation tickets from every user."
       />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
         {FILTERS.map((s) => (
           <button
             key={s}
@@ -184,6 +262,15 @@ export function AdminPage() {
                     <TableCell className="text-sm">
                       {t.reason?.replaceAll('_', ' ')}
                       {t.amounts?.length ? ` · ${t.amounts.join(', ')}` : ''}
+                      {t.lines?.map((line, i) => (
+                        <p
+                          key={i}
+                          dir="auto"
+                          className="text-muted-foreground text-xs"
+                        >
+                          {itemText(line)}
+                        </p>
+                      ))}
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       {t.user_id?.slice(-6)}
@@ -213,6 +300,32 @@ export function AdminPage() {
                           Resolve
                         </Button>
                       )}
+                      {t.status === 'pending_approval' &&
+                        (t.user_id === user?.id ? (
+                          <span className="text-muted-foreground text-xs">
+                            Your request: another admin decides
+                          </span>
+                        ) : (
+                          <div className="flex justify-end gap-2">
+                            <Button
+                              size="sm"
+                              onClick={() =>
+                                setDeciding({ ticket: t, action: 'approve' })
+                              }
+                            >
+                              Approve
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                setDeciding({ ticket: t, action: 'reject' })
+                              }
+                            >
+                              Reject
+                            </Button>
+                          </div>
+                        ))}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -224,6 +337,9 @@ export function AdminPage() {
 
       {resolving && (
         <ResolveDialog ticket={resolving} onClose={() => setResolving(null)} />
+      )}
+      {deciding && (
+        <DecisionDialog {...deciding} onClose={() => setDeciding(null)} />
       )}
     </div>
   );

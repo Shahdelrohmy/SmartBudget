@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
-  Check,
+  Clock,
+  Headset,
   History,
   Loader2,
   MessageSquarePlus,
@@ -10,7 +11,6 @@ import {
   SendHorizontal,
   UserRound,
   Wrench,
-  X,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -25,10 +25,11 @@ import {
 import { Input } from '@/components/ui/input';
 import { useConfirm } from '@/components/common/ConfirmDialog';
 import { PageHeader } from '@/components/common/PageHeader';
+import { invalidateFinancialData, keys, queryClient } from '@/lib/queryClient';
 import { cn } from '@/lib/utils';
 import {
   fetchConversation,
-  useAgentApproval,
+  useAdminReplies,
   useAgentChat,
   useConversations,
   useDeleteConversations,
@@ -73,7 +74,7 @@ function ToolCalls({ calls }) {
   );
 }
 
-function Bubble({ message, onApproval, busy }) {
+function Bubble({ message }) {
   const mine = message.role === 'user';
   const escalated = message.status === 'escalated';
   return (
@@ -108,28 +109,23 @@ function Bubble({ message, onApproval, busy }) {
           </div>
         )}
 
+        {message.status === 'admin_reply' && (
+          <div className="text-primary flex items-center gap-1.5 text-xs">
+            <Headset className="size-3.5" />
+            From an admin · ticket {message.ticketId}
+          </div>
+        )}
+
         {message.pending && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              disabled={busy}
-              onClick={() => onApproval(message, true)}
-            >
-              <Check /> Approve
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => onApproval(message, false)}
-            >
-              <X /> Reject
-            </Button>
-            <span className="text-muted-foreground text-xs">
-              {message.pending.count > 1
-                ? `${message.pending.count} items · total ${message.pending.total}`
-                : `${message.pending.kind} · ${message.pending.amount} · ${message.pending.category}`}
-            </span>
+          <div
+            role="status"
+            className="text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs"
+          >
+            <Clock className="size-3.5" />
+            Waiting for an admin to approve ·{' '}
+            {message.pending.count > 1
+              ? `${message.pending.count} items · total ${message.pending.total}`
+              : `${message.pending.kind} · ${message.pending.amount} · ${message.pending.category}`}
           </div>
         )}
 
@@ -152,16 +148,39 @@ export function AgentPage() {
   const [opening, setOpening] = useState(false);
   const [showTickets, setShowTickets] = useState(false);
   const chat = useAgentChat();
-  const approval = useAgentApproval();
   const history = useConversations();
   const removal = useDeleteConversations();
   const confirm = useConfirm();
   const endRef = useRef(null);
-  const busy = chat.isPending || approval.isPending || opening;
+  const busy = chat.isPending || opening;
+  const { data: replies } = useAdminReplies(
+    conversationId,
+    messages.some((m) => m.ticketId)
+  );
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
   }, [messages]);
+
+  // Add admin replies that arrived while this chat was open.
+  useEffect(() => {
+    if (!replies?.length) return;
+    setMessages((current) => {
+      const known = new Set(current.map((m) => m.id));
+      const fresh = replies.filter((r) => !known.has(r.id));
+      if (!fresh.length) return current;
+      const answered = new Set(fresh.map((r) => r.ticketId));
+      return [
+        ...current.map((m) =>
+          m.pending && answered.has(m.ticketId) ? { ...m, pending: null } : m
+        ),
+        ...fresh,
+      ];
+    });
+    // An approval saves a transaction, so money views and tickets are stale.
+    invalidateFinancialData();
+    queryClient.invalidateQueries({ queryKey: keys.agentTickets });
+  }, [replies]);
 
   const newChat = () => {
     if (busy) return;
@@ -248,22 +267,6 @@ export function AgentPage() {
     );
   };
 
-  const decide = (message, approve) =>
-    approval.mutate(
-      { threadId: message.pending.threadId, approve, conversationId },
-      {
-        onSuccess: (data) =>
-          setMessages((m) => [
-            // the question is answered: drop its buttons
-            ...m.map((x) =>
-              x.id === message.id ? { ...x, pending: null } : x
-            ),
-            fromResponse(data),
-          ]),
-        onError: (error) => setMessages((m) => [...m, errorBubble(error)]),
-      }
-    );
-
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
       <PageHeader
@@ -310,13 +313,13 @@ export function AgentPage() {
               <Bot className="text-primary size-4" /> SmartBudget assistant
             </CardTitle>
             <CardDescription>
-              Large amounts and anything outside budgeting are passed to a
-              human.
+              Large amounts need an admin&apos;s approval, and anything outside
+              budgeting is passed to a human.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex-1 space-y-4" aria-live="polite">
             {messages.map((m) => (
-              <Bubble key={m.id} message={m} onApproval={decide} busy={busy} />
+              <Bubble key={m.id} message={m} />
             ))}
             {busy && (
               <div className="text-muted-foreground flex items-center gap-2 text-sm">

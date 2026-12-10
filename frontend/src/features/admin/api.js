@@ -22,3 +22,14 @@ export function useResolveTicket() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: KEY }),
   });
 }
+
+/** Approve or reject a user's pending transaction. `action`: approve | reject. */
+export function useDecideTicket() {
+  return useMutation({
+    mutationFn: ({ ticketId, action, note }) =>
+      api.post(`/admin/tickets/${ticketId}/${action}`, note ? { note } : {}),
+    // Also after an error: 409 means someone else has already decided it.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: KEY }),
+    meta: { silent: true }, // the dialog shows the error
+  });
+}

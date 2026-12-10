@@ -27,22 +27,6 @@ export function useAgentChat() {
   });
 }
 
-export function useAgentApproval() {
-  return useMutation({
-    mutationFn: ({ threadId, approve, conversationId }) =>
-      api.post('/agent/approve', {
-        thread_id: threadId,
-        approve,
-        ...(conversationId ? { conversationId } : {}),
-      }),
-    onSuccess: (data) => {
-      if (data.status === 'ok') invalidateFinancialData();
-      refreshHistory();
-    },
-    meta: { silent: true },
-  });
-}
-
 /** The saved chats, newest first: { id, title, updatedAt }[] */
 export function useConversations() {
   return useQuery({
@@ -52,6 +36,21 @@ export function useConversations() {
 }
 
 export const fetchConversation = (id) => api.get(`/agent/conversations/${id}`);
+
+// An admin answers whenever they get to it, so look again every few seconds.
+export const REPLY_POLL_MS = 10_000;
+
+/** The open chat, re-read while it has a ticket an admin may still answer. */
+export function useAdminReplies(conversationId, enabled) {
+  return useQuery({
+    queryKey: keys.agentReplies(conversationId),
+    queryFn: () => fetchConversation(conversationId),
+    enabled: Boolean(conversationId) && enabled,
+    refetchInterval: REPLY_POLL_MS,
+    staleTime: 0,
+    select: (convo) => convo.messages.filter((m) => m.status === 'admin_reply'),
+  });
+}
 
 /** Delete one chat (id) or every chat (no id). */
 export function useDeleteConversations() {
@@ -70,5 +69,6 @@ export function useTickets(enabled) {
     select: (data) => data.tickets,
     enabled,
     staleTime: 0,
+    refetchInterval: REPLY_POLL_MS,
   });
 }

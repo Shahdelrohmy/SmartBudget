@@ -11,10 +11,11 @@ import { useTickets } from './api';
 
 const STATUS = {
   open: { label: 'Sent to a human', variant: 'secondary' },
-  pending_approval: { label: 'Waiting for your approval', variant: 'default' },
+  pending_approval: { label: 'Waiting for an admin', variant: 'default' },
   approved: { label: 'Approved', variant: 'outline' },
   rejected: { label: 'Rejected', variant: 'outline' },
   resolved: { label: 'Resolved', variant: 'default' },
+  failed: { label: 'Not saved', variant: 'destructive' },
 };
 
 const when = (ts) => {
@@ -32,7 +33,7 @@ export function TicketsDialog({ open, onOpenChange }) {
           <DialogTitle>Escalation tickets</DialogTitle>
           <DialogDescription>
             Requests the agent passed to a human, and large transactions that
-            needed your approval.
+            need an admin&apos;s approval.
           </DialogDescription>
         </DialogHeader>
 
