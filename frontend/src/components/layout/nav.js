@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   PiggyBank,
   Settings,
+  ShieldCheck,
 } from 'lucide-react';
 
 export const NAV_ITEMS = [
@@ -18,3 +19,6 @@ export const NAV_ITEMS = [
 export const SECONDARY_NAV = [
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
+
+/** Shown only to admins (the API enforces it as well). */
+export const ADMIN_NAV = [{ to: '/admin', label: 'Admin', icon: ShieldCheck }];

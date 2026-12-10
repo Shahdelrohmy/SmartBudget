@@ -13,7 +13,7 @@ from .errors import (AgentError, AuthError, BackendRejected, BackendUnavailable,
                      PermissionDenied)
 from .graph import UnknownThread, run_approval, run_chat
 from .llm import get_llm
-from .security import authenticate, use_context
+from .security import authenticate, authenticate_admin, use_context
 from .tools.base import backend
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -22,7 +22,8 @@ log = logging.getLogger("smartbudget.agent")
 app = FastAPI(title="SmartBudget AI Agent", version="1.0.0")
 
 STATUS = {AuthError: 401, PermissionDenied: 403, BackendUnavailable: 503, CircuitOpen: 503,
-          LLMUnavailable: 503, UnknownThread: 404, BackendRejected: 400}
+          LLMUnavailable: 503, UnknownThread: 404, BackendRejected: 400, tickets.TicketNotFound: 404,
+          tickets.TicketConflict: 409}
 
 
 @app.on_event("startup")
@@ -86,6 +87,32 @@ def my_tickets(authorization: str | None = Header(None)):
     """The caller's own escalation tickets (never anyone else's)."""
     ctx = _auth(authorization)
     return {"tickets": tickets.list_for_user(ctx.user_id)}
+
+
+def _admin(authorization: str | None) -> str:
+    scheme, _, token = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise AuthError("Missing bearer token.")
+    return authenticate_admin(token)
+
+
+class ResolveBody(BaseModel):
+    note: str = Field(min_length=1, max_length=500)
+
+
+@app.get("/admin/tickets")
+def admin_tickets(status: str | None = None, limit: int = 200, authorization: str | None = Header(None)):
+    """Every user's tickets. Admin-proof token required (see security.authenticate_admin)."""
+    _admin(authorization)
+    if status is not None and status not in tickets.STATUSES:
+        raise BackendRejected("Unknown status filter.")
+    return tickets.list_all(status, max(1, min(limit, 500)))
+
+
+@app.post("/admin/tickets/{ticket_id}/resolve")
+def admin_resolve(ticket_id: str, body: ResolveBody, authorization: str | None = Header(None)):
+    admin_id = _admin(authorization)
+    return tickets.resolve(ticket_id, body.note.strip(), admin_id)
 
 
 @app.get("/health")

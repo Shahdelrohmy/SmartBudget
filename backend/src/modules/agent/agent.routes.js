@@ -5,7 +5,8 @@ import { validate } from '../../middleware/validate.js';
 import { aiLimiter } from '../../middleware/rateLimit.js';
 import { serviceUnavailable } from '../../lib/errors.js';
 import { SCOPE_CAPABILITIES } from '../../lib/scopes.js';
-import { signAgentToken } from '../auth/tokens.js';
+import { User } from '../../models/User.js';
+import { AGENT_ADMIN_SCOPE, signAgentToken } from '../auth/tokens.js';
 import {
   assertRoom,
   deleteAllConversations,
@@ -36,8 +37,16 @@ import {
  */
 export const agentRouter = Router();
 
-agentRouter.get('/me', (req, res) => {
+agentRouter.get('/me', async (req, res) => {
+  // Only for the admin-proof token: is this user an admin right now?
+  const isAdmin =
+    req.tokenScope === AGENT_ADMIN_SCOPE
+      ? Boolean(
+          (await User.findById(req.userId).select('isAdmin').lean())?.isAdmin
+        )
+      : undefined;
   res.json({
+    ...(isAdmin === undefined ? {} : { isAdmin }),
     userId: req.ctx.userId,
     timezone: req.ctx.timezone,
     currency: req.ctx.currency,
@@ -55,13 +64,17 @@ agentRouter.post('/token', (req, res) => {
 });
 
 /** Calls the agent service and returns { status, payload } (throws if down). */
-async function callAgent(userId, path, { method = 'POST', body } = {}) {
+export async function callAgent(
+  userId,
+  path,
+  { method = 'POST', body, token } = {}
+) {
   let upstream;
   try {
     upstream = await fetch(`${env.AGENT_URL}${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${signAgentToken(userId)}`,
+        Authorization: `Bearer ${token ?? signAgentToken(userId)}`,
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),

@@ -37,6 +37,7 @@
     "dev:memory": "node --watch scripts/dev-memory.js",
     "seed": "node scripts/seed-cli.js",
     "seed:reset": "node scripts/seed-cli.js --reset",
+    "make-admin": "node scripts/make-admin.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint .",

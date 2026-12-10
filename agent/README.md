@@ -33,6 +33,14 @@ Chat history (saved by the Node backend in MongoDB, per user): `GET /agent/conve
 * **Notifying a human.** There is no admin inbox (the app has no roles). Set `ESCALATION_WEBHOOK_URL` in `agent/.env` to a Slack-compatible incoming webhook and every escalation posts `ticket id, reason, user id` there. It never includes the user's message, runs in the background, times out after 3 s and can never fail a request. Pending approvals do not ping it (the user approves those themselves).
 * **Telegram** works the same way: create a bot with @BotFather, put its token in `TELEGRAM_BOT_TOKEN`, send the bot a message, open `https://api.telegram.org/bot<TOKEN>/getUpdates`, and put `chat.id` in `TELEGRAM_CHAT_ID`. Each escalation then arrives as a plain-text message (`ticket, reason, user id`). The token is a secret: it lives only in `.env`, and failures are logged by error type only because the request URL contains it.
 
+### Admin dashboard
+
+Admins get an **Admin** page (sidebar, `/admin`): counts per status, every user's escalation tickets, a status filter, and **Resolve** with a note that the user then reads in their own Tickets list. Only `open` tickets can be resolved, once; a ticket waiting for the user's approval stays theirs.
+
+* **Making an admin:** `cd backend && npm run make-admin -- you@example.com` (add `--revoke` to undo). It is a flag in MongoDB (`isAdmin`) that no API route can set, so signing up with any email never grants it. With `npm run dev:memory` the seeded demo user (`demo@smartbudget.dev`) is an admin, because that database only ever exists on your machine.
+* **How it is enforced:** the backend checks `isAdmin` in the database on every `/api/v1/admin/*` call. It then asks the agent using a 5-minute token of scope `agent-admin`, which the backend's own allow-list limits to `GET /agent/me`. The agent calls `/agent/me` to learn who the token belongs to and whether they are an admin *right now*; it never decides that itself. The chat token cannot open the admin endpoints and the admin token cannot chat or read data.
+* **Audit:** a resolution is an audit-log row (`ticket_resolution`) with the ticket, the note and the admin who wrote it.
+
 ### Chat history
 
 The Agent page keeps past chats like other AI apps: a list grouped by Today / Yesterday / Previous 7 days / Older, **New chat**, open, delete one, delete all.

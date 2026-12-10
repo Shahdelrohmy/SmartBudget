@@ -6,6 +6,7 @@ export function toPublicUser(user, { hasPhoto = false } = {}) {
     email: user.email,
     isFirstTimeLogin: Boolean(user.isFirstTimeLogin),
     hasPhoto,
+    isAdmin: Boolean(user.isAdmin),
     // Changes whenever the profile changes; used to bust the avatar cache.
     photoVersion: new Date(user.updatedAt ?? 0).getTime(),
     preferences: {

@@ -212,3 +212,14 @@ def authenticate(token: str, request_id: str = "") -> AuthContext:
         timezone=me.get("timezone", "UTC"), currency=me.get("currency", ""), request_id=request_id,
         verified_at=time.monotonic(),
     )
+
+
+def authenticate_admin(token: str) -> str:
+    """Admin calls carry a 5-minute `agent-admin` token. The backend says who it belongs to and whether
+    that user is an admin right now; the agent never decides that itself. Returns the admin's user id."""
+    from .tools.base import backend
+
+    me = backend().get("/agent/me", token=token, tool="auth")
+    if me.get("scope") != "agent-admin" or me.get("isAdmin") is not True:
+        raise PermissionDenied("Admins only.")
+    return str(me["userId"])

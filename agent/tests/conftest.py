@@ -40,6 +40,7 @@ class FakeBackend:
         self.calls: list[tuple[str, str]] = []
         self.served_uids: list[str] = []
         self.down = False
+        self.admins: set[str] = set()
         self.fail_n = 0
         self.transport = httpx.MockTransport(self._handle)
 
@@ -48,6 +49,7 @@ class FakeBackend:
         agent, full = f"agent-token-{uid}", f"full-token-{uid}"
         self.tokens[agent] = (uid, "agent")
         self.tokens[full] = (uid, "full")
+        self.tokens[f"admin-token-{uid}"] = (uid, "agent-admin")
         return agent, full
 
     def expenses(self, uid):
@@ -86,6 +88,12 @@ class FakeBackend:
             return httpx.Response(401, json={"error": {"message": "Authentication required"}})
         uid, scope = self.tokens[token]
         self.served_uids.append(uid)
+        if scope == "agent-admin":  # the admin-proof token: only /agent/me, and the backend knows who is admin
+            if (req.method, path) != ("GET", "/agent/me"):
+                return httpx.Response(403, json={"error": {"message": "This token is not allowed to do that."}})
+            return httpx.Response(200, json={"userId": uid, "timezone": "UTC", "currency": "EGP",
+                                             "scope": scope, "scopes": ["admin_tickets"],
+                                             "isAdmin": uid in self.admins})
         if scope == "agent" and (req.method, path) not in AGENT_ALLOWED:
             return httpx.Response(403, json={"error": {"message": "This token is not allowed to do that."}})
         u = self.users[uid]

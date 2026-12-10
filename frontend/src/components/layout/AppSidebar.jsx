@@ -16,7 +16,8 @@ import {
 } from '@/components/ui/sidebar';
 import { LogoMark } from '@/components/common/Logo';
 import { useQuickActions } from '@/features/transactions/QuickActions';
-import { NAV_ITEMS, SECONDARY_NAV } from './nav';
+import { useCurrentUser } from '@/features/auth/hooks';
+import { ADMIN_NAV, NAV_ITEMS, SECONDARY_NAV } from './nav';
 import { UserMenu } from './UserMenu';
 
 function NavGroup({ items, label }) {
@@ -48,6 +49,7 @@ function NavGroup({ items, label }) {
 }
 
 export function AppSidebar() {
+  const user = useCurrentUser();
   const { openTransactionForm, openSmartAdd } = useQuickActions();
   return (
     <Sidebar collapsible="icon">
@@ -89,6 +91,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         <NavGroup items={NAV_ITEMS} label="Overview" />
+        {user?.isAdmin && <NavGroup items={ADMIN_NAV} label="Admin" />}
         <NavGroup items={SECONDARY_NAV} label="Account" />
       </SidebarContent>
       <SidebarFooter>

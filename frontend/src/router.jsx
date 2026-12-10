@@ -80,6 +80,13 @@ export const router = createBrowserRouter([
                 ),
               },
               {
+                path: '/admin',
+                lazy: page(
+                  () => import('@/features/admin/AdminPage'),
+                  'AdminPage'
+                ),
+              },
+              {
                 path: '/settings',
                 lazy: page(
                   () => import('@/features/settings/SettingsPage'),

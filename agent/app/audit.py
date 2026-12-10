@@ -86,15 +86,21 @@ def log_tool_call(*, user_id: str | None, tool: str, args: dict, result_status: 
             con.close()
 
 
-def read_audit(user_id: str | None = None, limit: int = 100) -> list[dict]:
+def read_audit(user_id: str | None = None, limit: int = 100, tools: tuple[str, ...] | None = None) -> list[dict]:
     with _lock:
         con = connect()
         try:
             q = "SELECT ts,user_id,tool,args,result_status,latency_ms,request_id FROM audit_log"
             params: tuple = ()
+            where = []
             if user_id:
-                q += " WHERE user_id=?"
-                params = (user_id,)
+                where.append("user_id=?")
+                params += (user_id,)
+            if tools:
+                where.append("tool IN (%s)" % ",".join("?" * len(tools)))
+                params += tuple(tools)
+            if where:
+                q += " WHERE " + " AND ".join(where)
             q += " ORDER BY id DESC LIMIT ?"
             rows = con.execute(q, (*params, limit)).fetchall()
         finally:

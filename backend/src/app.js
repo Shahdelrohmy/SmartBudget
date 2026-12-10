@@ -26,6 +26,7 @@ import {
 import { analyticsRouter } from './modules/analytics/analytics.routes.js';
 import { aiRouter } from './modules/ai/ai.routes.js';
 import { agentRouter } from './modules/agent/agent.routes.js';
+import { adminRouter } from './modules/admin/admin.routes.js';
 
 export function createApp() {
   const app = express();
@@ -79,6 +80,7 @@ export function createApp() {
   api.use('/analytics', analyticsRouter);
   api.use('/ai', aiRouter);
   api.use('/agent', agentRouter);
+  api.use('/admin', adminRouter);
 
   app.use('/api/v1', api);
   app.use(notFoundHandler);

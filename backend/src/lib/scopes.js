@@ -16,11 +16,14 @@ const ALLOWED = {
     ['POST', /^\/expenses$/],
     ['POST', /^\/incomes$/],
   ],
+  // Proves to the agent that an admin is asking; nothing else.
+  'agent-admin': [['GET', /^\/agent\/me$/]],
 };
 
 /** What the scope may do, in plain words (returned by GET /agent/me). */
 export const SCOPE_CAPABILITIES = {
   agent: ['read', 'add_transaction'],
+  'agent-admin': ['admin_tickets'],
   full: ['full'],
 };
 

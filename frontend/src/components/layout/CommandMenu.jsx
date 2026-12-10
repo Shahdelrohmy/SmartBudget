@@ -23,7 +23,8 @@ import {
   CommandShortcut,
 } from '@/components/ui/command';
 import { useQuickActions } from '@/features/transactions/QuickActions';
-import { NAV_ITEMS, SECONDARY_NAV } from './nav';
+import { useCurrentUser } from '@/features/auth/hooks';
+import { ADMIN_NAV, NAV_ITEMS, SECONDARY_NAV } from './nav';
 
 const isMac =
   typeof navigator !== 'undefined' &&
@@ -31,6 +32,7 @@ const isMac =
 
 /** ⌘K / Ctrl+K palette for navigation and quick actions. */
 export function CommandMenu() {
+  const user = useCurrentUser();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const { setTheme } = useTheme();
@@ -101,13 +103,15 @@ export function CommandMenu() {
           </CommandGroup>
           <CommandSeparator />
           <CommandGroup heading="Go to">
-            {[...NAV_ITEMS, ...SECONDARY_NAV].map(
-              ({ to, label, icon: Icon }) => (
-                <CommandItem key={to} onSelect={run(() => navigate(to))}>
-                  <Icon /> {label}
-                </CommandItem>
-              )
-            )}
+            {[
+              ...NAV_ITEMS,
+              ...(user?.isAdmin ? ADMIN_NAV : []),
+              ...SECONDARY_NAV,
+            ].map(({ to, label, icon: Icon }) => (
+              <CommandItem key={to} onSelect={run(() => navigate(to))}>
+                <Icon /> {label}
+              </CommandItem>
+            ))}
           </CommandGroup>
           <CommandSeparator />
           <CommandGroup heading="Theme">

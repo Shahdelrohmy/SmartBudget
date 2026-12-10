@@ -14,6 +14,7 @@ const STATUS = {
   pending_approval: { label: 'Waiting for your approval', variant: 'default' },
   approved: { label: 'Approved', variant: 'outline' },
   rejected: { label: 'Rejected', variant: 'outline' },
+  resolved: { label: 'Resolved', variant: 'default' },
 };
 
 const when = (ts) => {
@@ -72,6 +73,14 @@ export function TicketsDialog({ open, onOpenChange }) {
                     <p className="text-muted-foreground text-xs">
                       {when(t.created_at)}
                     </p>
+                    {t.resolution?.note && (
+                      <p className="bg-muted mt-1 rounded-md p-2 text-sm">
+                        <span className="text-muted-foreground text-xs">
+                          Reply:{' '}
+                        </span>
+                        {t.resolution.note}
+                      </p>
+                    )}
                   </div>
                   <Badge variant={status.variant} className="shrink-0">
                     {status.label}

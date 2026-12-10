@@ -8,6 +8,9 @@ const AUDIENCE = 'smartbudget-web';
 /** Scope claim of the dedicated, least-privilege AI-agent token. */
 export const AGENT_SCOPE = 'agent';
 
+/** Scope of the short-lived token the backend gives the agent to prove an admin is calling. */
+export const AGENT_ADMIN_SCOPE = 'agent-admin';
+
 /**
  * Tokens without a `scope` claim are ordinary full-access user tokens
  * (every token issued before agent scopes existed). A token with a scope may
@@ -29,6 +32,10 @@ export const signAgentToken = (userId) =>
     scope: AGENT_SCOPE,
     expiresIn: env.AGENT_TOKEN_TTL,
   });
+
+/** 5-minute token that only lets the agent ask "who is this, and are they an admin?". */
+export const signAgentAdminToken = (userId) =>
+  signAccessToken(userId, { scope: AGENT_ADMIN_SCOPE, expiresIn: '5m' });
 
 export function verifyAccessToken(token) {
   return jwt.verify(token, env.JWT_SECRET, {

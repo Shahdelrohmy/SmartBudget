@@ -25,6 +25,8 @@ const UserSchema = new mongoose.Schema(
     },
     password: { type: String, required: true, select: false },
     isFirstTimeLogin: { type: Boolean, default: true },
+    // Set only with `npm run make-admin`; no API route can change it.
+    isAdmin: { type: Boolean, default: false },
     // Base64 data URL (v1 format). Never selected by default: it can be large
     // and is served from its own cacheable endpoint.
     profilePhoto: { type: String, default: '', select: false },

@@ -33,7 +33,11 @@ export async function seedDemoData() {
     throw new Error('Refusing to seed production');
   if (await User.exists({ email: DEMO_USER.email })) return;
 
-  const user = await User.create({ ...DEMO_USER, isFirstTimeLogin: false });
+  const user = await User.create({
+    ...DEMO_USER,
+    isFirstTimeLogin: false,
+    isAdmin: true, // local demo only (seeding refuses non-local databases)
+  });
   const today = todayIn(TZ);
   const { year, month } = parseCivil(today);
   const start = addMonths(formatCivil(year, month, 1), -5);
