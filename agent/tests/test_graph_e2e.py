@@ -179,8 +179,12 @@ def test_api_approve_flow_and_guard(client, user_a, fake):
     pending = client.post("/agent/chat", json={"message": "Lunch 6000"}, headers=h).json()
     assert pending["awaiting_approval"]
     done = client.post("/agent/approve", json={"thread_id": pending["thread_id"], "approve": True}, headers=h)
-    assert done.status_code == 200 and done.json()["status"] == "ok"
-    assert client.post("/agent/approve", json={"thread_id": pending["thread_id"], "approve": True}, headers=h).status_code == 404
+    assert done.status_code == 403 and fake.expenses("userA") == []   # the requester can never approve
+    fake.add_user("boss")
+    fake.admins.add("boss")
+    done = client.post(f"/admin/tickets/{pending['ticket_id']}/decision", json={"approve": True},
+                       headers={"Authorization": "Bearer admin-token-boss", "X-Owner-Token": user_a["agent"]})
+    assert done.status_code == 200 and done.json()["status"] == "approved" and len(fake.expenses("userA")) == 1
     g = client.get("/agent/guard", headers=h).json()
     assert g["has_budget"] and g["over_pace"] and g["suggestions"]
 

@@ -1,4 +1,4 @@
-"""FastAPI service: POST /agent/chat, POST /agent/approve, GET /agent/guard, GET /health."""
+"""FastAPI service: POST /agent/chat, GET /agent/guard, GET /agent/tickets, /admin/tickets*, GET /health."""
 from __future__ import annotations
 
 import logging
@@ -11,7 +11,7 @@ from . import budget_guard, observability, tickets
 from .config import get_settings
 from .errors import (AgentError, AuthError, BackendRejected, BackendUnavailable, CircuitOpen, LLMUnavailable,
                      PermissionDenied)
-from .graph import UnknownThread, run_approval, run_chat
+from .graph import UnknownThread, run_chat
 from .llm import get_llm
 from .security import authenticate, authenticate_admin, use_context
 from .tools.base import backend
@@ -58,11 +58,6 @@ class ChatBody(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
 
 
-class ApproveBody(BaseModel):
-    thread_id: str = Field(min_length=8, max_length=64)
-    approve: bool
-
-
 @app.post("/agent/chat")
 def chat(body: ChatBody, authorization: str | None = Header(None)):
     ctx = _auth(authorization)
@@ -70,9 +65,10 @@ def chat(body: ChatBody, authorization: str | None = Header(None)):
 
 
 @app.post("/agent/approve")
-def approve(body: ApproveBody, authorization: str | None = Header(None)):
-    ctx = _auth(authorization)
-    return run_approval(ctx, body.thread_id, body.approve)
+def approve(authorization: str | None = Header(None)):
+    """Kept only to refuse clearly: users cannot approve their own requests."""
+    _auth(authorization)
+    raise PermissionDenied("Only an admin can approve or reject a request.")
 
 
 @app.get("/agent/guard")
@@ -107,6 +103,32 @@ def admin_tickets(status: str | None = None, limit: int = 200, authorization: st
     if status is not None and status not in tickets.STATUSES:
         raise BackendRejected("Unknown status filter.")
     return tickets.list_all(status, max(1, min(limit, 500)))
+
+
+class DecisionBody(BaseModel):
+    approve: bool
+    note: str | None = Field(None, max_length=500)
+
+
+@app.get("/admin/tickets/{ticket_id}")
+def admin_ticket(ticket_id: str, authorization: str | None = Header(None)):
+    _admin(authorization)
+    ticket = tickets.get(ticket_id)
+    ticket.pop("thread_id", None)
+    return ticket
+
+
+@app.post("/admin/tickets/{ticket_id}/decision")
+def admin_decide(ticket_id: str, body: DecisionBody, authorization: str | None = Header(None),
+                 x_owner_token: str | None = Header(None)):
+    """Approve or reject. Needs the admin proof AND the requester's agent token (the backend mints both),
+    so the transaction is written to the requester's account with their least-privilege token."""
+    admin_id = _admin(authorization)
+    if not x_owner_token:
+        raise AuthError("Missing the requester's agent token.")
+    owner = authenticate(x_owner_token)
+    return tickets.decide(ticket_id, body.approve, admin_id=admin_id, owner=owner,
+                          note=(body.note or "").strip() or None)
 
 
 @app.post("/admin/tickets/{ticket_id}/resolve")

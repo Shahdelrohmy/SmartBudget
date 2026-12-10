@@ -28,12 +28,13 @@ def test_admin_sees_every_users_tickets_and_counts(client, admin, user_a, user_b
     run_chat(make_ctx(user_a), "give me advice")
     run_chat(make_ctx(user_b), "اديني نصيحه")
     big = run_chat(make_ctx(user_a), "Lunch 6000")
-    run_approval(make_ctx(user_a), big["thread_id"], True)
+    run_approval(make_ctx(user_a), big["thread_id"], True, approver_id="boss")
 
     res = client.get("/admin/tickets", headers=admin)
     body = res.json()
     assert res.status_code == 200 and body["total"] == 3
-    assert body["counts"] == {"open": 2, "pending_approval": 0, "approved": 1, "rejected": 0, "resolved": 0}
+    assert body["counts"] == {"open": 2, "pending_approval": 0, "approved": 1, "rejected": 0, "resolved": 0,
+                              "failed": 0}
     assert {t["user_id"] for t in body["tickets"]} == {"userA", "userB"}
     assert [t["ticket_id"] for t in client.get("/admin/tickets?status=approved", headers=admin).json()["tickets"]] \
         == [big["ticket_id"]]
@@ -57,7 +58,8 @@ def test_resolving_closes_the_ticket_and_the_user_sees_the_note(client, admin, u
     res = run_chat(make_ctx(user_a), "give me advice")
     r = client.post(f"/admin/tickets/{res['ticket_id']}/resolve", json={"note": "  Try the Savings page.  "},
                     headers=admin)
-    assert r.status_code == 200 and r.json() == {"ticket_id": res["ticket_id"], "status": "resolved"}
+    assert r.status_code == 200
+    assert r.json() == {"ticket_id": res["ticket_id"], "status": "resolved", "user_id": "userA"}
 
     [mine] = tickets.list_for_user("userA")
     assert mine["status"] == "resolved" and mine["resolution"]["note"] == "Try the Savings page."
@@ -73,7 +75,7 @@ def test_a_ticket_can_only_be_resolved_once_and_only_if_open(client, admin, user
     url = "/admin/tickets/{}/resolve"
     assert client.post(url.format(open_t), json={"note": "ok"}, headers=admin).status_code == 200
     assert client.post(url.format(open_t), json={"note": "again"}, headers=admin).status_code == 409
-    assert client.post(url.format(pending), json={"note": "no"}, headers=admin).status_code == 409  # the user decides
+    assert client.post(url.format(pending), json={"note": "no"}, headers=admin).status_code == 409  # approve/reject instead
     assert client.post(url.format("ESC-00000000"), json={"note": "x"}, headers=admin).status_code == 404
     assert len(audit_rows("ticket_resolution")) == 1
 

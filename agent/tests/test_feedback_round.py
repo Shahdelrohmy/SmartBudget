@@ -124,7 +124,7 @@ def test_batch_with_one_large_item_needs_approval_for_the_batch(ctx_a, fake):
     res = run_chat(ctx_a, "Lunch 6000 and taxi 50")
     assert res["awaiting_approval"] and res["pending"]["count"] == 2 and res["pending"]["total"] == 6050
     assert fake.expenses("userA") == []
-    done = run_approval(ctx_a, res["thread_id"], True)
+    done = run_approval(ctx_a, res["thread_id"], True, approver_id="boss")
     assert done["status"] == "ok" and len(fake.expenses("userA")) == 2
 
 

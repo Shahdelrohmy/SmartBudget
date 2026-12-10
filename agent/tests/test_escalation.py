@@ -39,14 +39,14 @@ def test_trigger_2_high_amount_waits_for_human_then_saves(ctx_a, fake):
     assert res["awaiting_approval"] is True and res["ticket_id"].startswith("ESC-")
     assert res["pending"]["amount"] == 6000
     assert fake.expenses("userA") == []                       # nothing written while waiting
-    done = run_approval(ctx_a, res["thread_id"], True)
+    done = run_approval(ctx_a, res["thread_id"], True, approver_id="boss")
     assert done["status"] == "ok" and len(fake.expenses("userA")) == 1
     assert [r["result_status"] for r in audit_rows("human_approval")] == ["approved"]
 
 
 def test_trigger_2_rejection_writes_nothing(ctx_a, fake):
     res = run_chat(ctx_a, "Lunch 6000")
-    done = run_approval(ctx_a, res["thread_id"], False)
+    done = run_approval(ctx_a, res["thread_id"], False, approver_id="boss")
     assert done["status"] == "rejected" and fake.expenses("userA") == []
 
 
@@ -140,9 +140,9 @@ def test_circuit_breaker_recovers_after_reset(ctx_a, fake):
     assert not backend().breaker.is_open
 
 
-def test_other_users_cannot_approve_my_request(ctx_a, user_b, fake):
+def test_a_decision_needs_the_requesters_own_context(ctx_a, user_b, fake):
     from app.errors import AgentError
     res = run_chat(ctx_a, "Lunch 6000")
     with pytest.raises(AgentError) as e:
-        run_approval(make_ctx(user_b), res["thread_id"], True)
+        run_approval(make_ctx(user_b), res["thread_id"], True, approver_id="boss")
     assert e.value.code == "NOT_FOUND" and fake.expenses("userA") == [] and fake.expenses("userB") == []

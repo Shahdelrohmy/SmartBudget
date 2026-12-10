@@ -68,7 +68,7 @@ class Escalation:
 
 REASON_TEXT_EN = {
     "low_confidence": "I'm not sure what you need, so I passed this to a human.",
-    "high_risk_amount": "This amount is above the safe limit, so a human must approve it first.",
+    "high_risk_amount": "This amount is above the safe limit, so an admin must approve it first. You can follow it in Tickets.",
     "delete_request": "I can't delete data. I passed your request to a human.",
     "angry_or_abusive": "I'm sorry about the trouble. I passed this to a human who can help properly.",
     "too_many_tool_calls": "This took too many steps, so I passed it to a human.",
@@ -80,7 +80,7 @@ REASON_TEXT_EN = {
 }
 REASON_TEXT_AR = {
     "low_confidence": "مش متأكد من طلبك، فحولته لموظف بشري.",
-    "high_risk_amount": "المبلغ أكبر من الحد الآمن، لازم موظف بشري يوافق الأول.",
+    "high_risk_amount": "المبلغ أكبر من الحد الآمن، لازم الأدمن يوافق الأول. تقدر تتابع الطلب من Tickets.",
     "delete_request": "مقدرش أمسح بيانات. حولت طلبك لموظف بشري.",
     "angry_or_abusive": "آسف على الإزعاج. حولت الموضوع لموظف بشري يساعدك بشكل أفضل.",
     "too_many_tool_calls": "الطلب خد خطوات كتير، فحولته لموظف بشري.",
@@ -141,6 +141,5 @@ def escalate(*, user_id: str | None, reason: str, request_id: str | None, detail
         args={"reason": reason, "ticket_id": ticket, **(detail or {})},
         result_status=status, latency_ms=0, request_id=request_id,
     )
-    if status == "escalated":  # a pending approval is for the user themselves, not for a reviewer
-        _notify(ticket, reason, user_id)
+    _notify(ticket, reason, user_id)  # pending approvals too: an admin has to decide them
     return Escalation(status=status, reason=reason, ticket_id=ticket)

@@ -27,7 +27,7 @@ from pydantic import ValidationError
 
 from . import audit, budget_guard, escalation, nlp, observability
 from .config import get_settings
-from .errors import AgentError, ApprovalRequired, LLMUnavailable
+from .errors import AgentError, ApprovalRequired, LLMUnavailable, PermissionDenied
 from .llm import get_llm
 from .security import AuthContext, current_context, sanitize, use_context
 from .textutil import extract_amounts, is_arabic
@@ -218,7 +218,10 @@ def check_risk(state: State) -> dict:
         return {"needs_approval": False}
     esc = escalation.escalate(user_id=state["user_id"], reason="high_risk_amount",
                               request_id=state.get("request_id"), status="pending_approval",
-                              detail={"amounts": [i["amount"] for i in state["items"]], "items": len(state["items"])})
+                              detail={"amounts": [i["amount"] for i in state["items"]], "items": len(state["items"]),
+                                      # what the reviewing admin needs to see to decide
+                                      "lines": [{k: i[k] for k in ("kind", "amount", "category", "note", "date")}
+                                                for i in state["items"]]})
     return {"needs_approval": True, "ticket_id": esc.ticket_id}
 
 
@@ -241,12 +244,15 @@ def await_human_approval(state: State) -> dict:
         "type": "approval", "ticket_id": state.get("ticket_id"), "items": items,
         "count": len(items), "total": round(sum(i["amount"] for i in items), 2),
     })
-    approved = bool(decision.get("approved"))
+    # Only somebody other than the requester can approve: no reviewer id, or the user's own, is a "no".
+    reviewer = decision.get("by")
+    approved = bool(decision.get("approved")) and bool(reviewer) and reviewer != state["user_id"]
     ctx = current_context()
     if approved:
         ctx.approved_keys.update(i["key"] for i in items)  # graph-only; the tool re-checks this itself
     audit.log_tool_call(user_id=state["user_id"], tool="human_approval",
-                        args={"ticket_id": state.get("ticket_id"), "items": len(items)},
+                        args={"ticket_id": state.get("ticket_id"), "items": len(items), "by": reviewer,
+                              "note": decision.get("note")},
                         result_status="approved" if approved else "rejected", latency_ms=0,
                         request_id=state.get("request_id"))
     return {"approved": approved}
@@ -533,11 +539,16 @@ class UnknownThread(AgentError):
     user_message = "No pending request with that id."
 
 
-def run_approval(ctx: AuthContext, thread_id: str, approve: bool) -> dict:
+def run_approval(ctx: AuthContext, thread_id: str, approve: bool, *, approver_id: str,
+                 note: str | None = None) -> dict:
+    """Resume a paused request with a reviewer's decision. `ctx` is the REQUESTER (the transaction is saved in
+    their account); `approver_id` is the admin who decided and can never be the requester."""
+    if not approver_id or approver_id == ctx.user_id:
+        raise PermissionDenied("You cannot approve or reject your own request.")
     g = get_graph()
     config = {"configurable": {"thread_id": thread_id}, "run_name": "smartbudget_agent_resume"}
     snap = g.get_state(config)
-    # Another user's thread is indistinguishable from a missing one.
+    # The context must belong to the user who asked.
     if not snap.values or snap.values.get("user_id") != ctx.user_id or not snap.next:
         raise UnknownThread()
     ctx.request_id = thread_id
@@ -545,7 +556,7 @@ def run_approval(ctx: AuthContext, thread_id: str, approve: bool) -> dict:
     tok_t = observability.set_trace(trace)
     try:
         with use_context(ctx):
-            st = g.invoke(Command(resume={"approved": approve}), config)
+            st = g.invoke(Command(resume={"approved": approve, "by": approver_id, "note": note}), config)
             status = st.get("status", "ok")
             alerts = _finish(trace, st, False, status, status)
             return _response(thread_id, st, None, trace, alerts)

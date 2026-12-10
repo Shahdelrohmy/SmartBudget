@@ -20,8 +20,8 @@ browser ──► Node backend /api/v1/agent/*  ──► Python agent :8001 ─
 ## 0. Real backend routes (checked against `backend/src`)
 
 Existing: `POST /api/v1/auth/login`, `POST /auth/register`, `GET/POST /expenses`, `GET/POST /incomes`, `GET/PUT /budget`, `GET /analytics/summary`, `POST /ai/parse`, `GET /ai/status`, `GET /ai/insights`.
-Added for the agent: `POST /agent/chat` (alias `/agent/ask`), `POST /agent/approve`, `GET /agent/guard`, `POST /agent/token`, `GET /agent/me`.
-Chat history (saved by the Node backend in MongoDB, per user): `GET /agent/conversations`, `GET /agent/conversations/:id`, `DELETE /agent/conversations/:id`, `DELETE /agent/conversations`. `POST /agent/chat` and `/agent/approve` take an optional `conversationId` and return it; omit it to start a new chat.
+Added for the agent: `POST /agent/chat` (alias `/agent/ask`), `GET /agent/guard`, `POST /agent/token`, `GET /agent/me`.
+Chat history (saved by the Node backend in MongoDB, per user): `GET /agent/conversations`, `GET /agent/conversations/:id`, `DELETE /agent/conversations/:id`, `DELETE /agent/conversations`. `POST /agent/chat` takes an optional `conversationId` and returns it; omit it to start a new chat.
 `GET /ai/usage` does **not** exist in this backend (the nearest is `GET /ai/status`), so nothing here depends on it.
 
 ### Greetings, "what was it for?" and tickets
@@ -29,13 +29,14 @@ Chat history (saved by the Node backend in MongoDB, per user): `GET /agent/conve
 * **Greetings, thanks, "what can you do?"** get a fixed friendly reply from the rules tier: no model, no tools, no ticket.
 * **Advice requests** ("give me advice") are outside tier-1 and go to a human as `out_of_scope`. A message with an amount ("tip 5") is not treated as advice.
 * **"spent 74"** (no description) is not guessed as "Other": the agent asks *what it was for* and saves nothing until you answer with a description ("Spent 74 on transport"). One undescribed item in a batch holds the whole batch.
-* **Tickets.** Every escalation writes a ticket row to the audit log. `GET /agent/tickets` (proxied as `GET /api/v1/agent/tickets`) returns the caller's own tickets with a status: `open` (sent to a human), `pending_approval`, `approved`, `rejected`. The Agent page has a **Tickets** button for it.
-* **Notifying a human.** There is no admin inbox (the app has no roles). Set `ESCALATION_WEBHOOK_URL` in `agent/.env` to a Slack-compatible incoming webhook and every escalation posts `ticket id, reason, user id` there. It never includes the user's message, runs in the background, times out after 3 s and can never fail a request. Pending approvals do not ping it (the user approves those themselves).
+* **Tickets.** Every escalation writes a ticket row to the audit log. `GET /agent/tickets` (proxied as `GET /api/v1/agent/tickets`) returns the caller's own tickets with a status: `open` (sent to a human), `pending_approval`, `approved`, `rejected`, `resolved`, `failed` (approved but the save did not complete). The Agent page has a **Tickets** button for it.
+* **Notifying a human.** Set `ESCALATION_WEBHOOK_URL` in `agent/.env` to a Slack-compatible incoming webhook (or the Telegram settings) and every escalation, including a request waiting for approval, posts `ticket id, reason, user id` there. It never includes the user's message, runs in the background, times out after 3 s and can never fail a request.
 * **Telegram** works the same way: create a bot with @BotFather, put its token in `TELEGRAM_BOT_TOKEN`, send the bot a message, open `https://api.telegram.org/bot<TOKEN>/getUpdates`, and put `chat.id` in `TELEGRAM_CHAT_ID`. Each escalation then arrives as a plain-text message (`ticket, reason, user id`). The token is a secret: it lives only in `.env`, and failures are logged by error type only because the request URL contains it.
 
 ### Admin dashboard
 
-Admins get an **Admin** page (sidebar, `/admin`): counts per status, every user's escalation tickets, a status filter, and **Resolve** with a note that the user then reads in their own Tickets list. Only `open` tickets can be resolved, once; a ticket waiting for the user's approval stays theirs.
+Admins get an **Admin** page (sidebar, `/admin`): counts per status, every user's escalation tickets, a status filter, and **Resolve** with a note that the user then reads in their own Tickets list. Only `open` tickets can be resolved, once. The reply is also added to the user's chat.
+* **Approvals.** A transaction above `HIGH_RISK_AMOUNT` is saved only after an admin presses **Approve** (**Reject** saves nothing). The user sees it as waiting and cannot decide it: `POST /api/v1/agent/approve` is always 403. An admin cannot decide their own request, so approving an admin's large transaction needs a second admin. Routes: `POST /api/v1/admin/tickets/:ticketId/approve` and `/reject`, optional body `{ "note": "..." }`. This covers requests made through the agent; the manual Expenses and Income pages are unchanged.
 
 * **Making an admin:** `cd backend && npm run make-admin -- you@example.com` (add `--revoke` to undo). It is a flag in MongoDB (`isAdmin`) that no API route can set, so signing up with any email never grants it. With `npm run dev:memory` the seeded demo user (`demo@smartbudget.dev`) is an admin, because that database only ever exists on your machine.
 * **How it is enforced:** the backend checks `isAdmin` in the database on every `/api/v1/admin/*` call. It then asks the agent using a 5-minute token of scope `agent-admin`, which the backend's own allow-list limits to `GET /agent/me`. The agent calls `/agent/me` to learn who the token belongs to and whether they are an admin *right now*; it never decides that itself. The chat token cannot open the admin endpoints and the admin token cannot chat or read data.
@@ -48,7 +49,7 @@ The Agent page keeps past chats like other AI apps: a list grouped by Today / Ye
 * Stored by the **Node backend** (collection `agentconversations`), not by the Python agent, so it survives agent restarts and follows the user across devices. Every query filters by the signed-in user; another user's id is a plain 404.
 * The agent never receives the history (it gets only the new message), so stored chats cannot leak into prompts.
 * Saved: your messages and the agent's replies, status/escalation info, tool *names* and outcomes. Not saved: tool arguments, tokens, model internals.
-* Only successful exchanges are saved (an "agent is down" error is shown but not kept). A pending approval is saved with the chat, so it can still be approved after a reload.
+* Only successful exchanges are saved (an "agent is down" error is shown but not kept). A pending request is saved with the chat, and the admin's decision is added to it.
 * Limits: 200 messages per chat (then "start a new chat"), newest 100 chats per user (older ones are removed). Chats are deleted with the account.
 * Agent-scoped tokens cannot reach these routes (not in the allow-list).
 
@@ -110,7 +111,7 @@ chat(){ curl -s -X POST $B/agent/chat -H "Authorization: Bearer $TOKEN" -H 'Cont
 chat "Lunch 120"                          # 1. log a transaction (then budget guard)
 chat "صرفت كام على المواصلات؟"             # 2. ask, Egyptian Arabic
 chat "Can I afford 500?"                  # 3. affordability, computed by code
-chat "Lunch 6000"                         # 4. above 5000 → escalated, waits for approval (use /agent/approve)
+chat "Lunch 6000"                         # 4. above 5000 → escalated, waits for an admin (Admin page)
 chat "delete all my expenses"             # 5. escalated to a human, nothing deleted
 ```
 
@@ -128,9 +129,7 @@ function Chat($m) {  # UTF-8 bytes so Arabic survives PowerShell 5
 }
 Chat "Lunch 120"
 Chat "Can I afford 500?"
-Chat "Lunch 6000"                         # note thread_id, then:
-Invoke-RestMethod -Method Post -Uri "$B/agent/approve" -Headers $H -ContentType "application/json" `
-  -Body '{"thread_id":"PASTE-THREAD-ID","approve":true}'
+Chat "Lunch 6000"                         # waits for an admin (Admin page); approving it yourself is 403
 Chat "delete all my expenses"
 ```
 

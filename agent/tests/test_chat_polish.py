@@ -103,9 +103,9 @@ def test_one_undescribed_item_in_a_batch_asks_and_saves_nothing(ctx_a, fake):
 def test_tickets_list_open_pending_approved_and_rejected(ctx_a, fake):
     run_chat(ctx_a, "اديني نصيحه")                       # open (out of scope)
     big = run_chat(ctx_a, "Lunch 6000")                   # pending approval -> approved
-    run_approval(ctx_a, big["thread_id"], True)
+    run_approval(ctx_a, big["thread_id"], True, approver_id="boss")
     big2 = run_chat(ctx_a, "Dinner 7000")                 # -> rejected
-    run_approval(ctx_a, big2["thread_id"], False)
+    run_approval(ctx_a, big2["thread_id"], False, approver_id="boss")
     run_chat(ctx_a, "Taxi 9000")                          # still pending
 
     got = tickets.list_for_user("userA")
@@ -164,9 +164,11 @@ def test_webhook_gets_ticket_and_reason_but_not_the_message(ctx_a, webhook):
     assert "salary" not in payload["text"] and "secret" not in payload["text"]
 
 
-def test_webhook_is_not_pinged_for_a_pending_approval(ctx_a, webhook):
-    run_chat(ctx_a, "Lunch 6000")
-    assert webhook == []
+def test_webhook_is_pinged_for_a_pending_approval(ctx_a, webhook):
+    res = run_chat(ctx_a, "Lunch 6000")   # an admin has to decide it, so tell one
+    [payload] = webhook
+    assert res["ticket_id"] in payload["text"] and "high_risk_amount" in payload["text"]
+    assert "Lunch" not in payload["text"]
 
 
 def test_a_broken_webhook_never_breaks_the_request(ctx_a, monkeypatch):
@@ -221,9 +223,10 @@ def test_telegram_gets_ticket_reason_and_user_but_not_the_message(ctx_a, telegra
     assert "salary" not in call["body"]["text"] and "SECRET-TOKEN" not in call["body"]["text"]
 
 
-def test_telegram_is_not_used_for_pending_approvals_or_without_a_chat_id(ctx_a, telegram, monkeypatch):
+def test_telegram_gets_pending_approvals_but_nothing_without_a_chat_id(ctx_a, telegram, monkeypatch):
     run_chat(ctx_a, "Lunch 6000")
-    assert telegram == []
+    assert len(telegram) == 1
+    telegram.clear()
     monkeypatch.setattr(get_settings(), "telegram_chat_id", "")
     run_chat(ctx_a, "give me advice")
     assert telegram == []
