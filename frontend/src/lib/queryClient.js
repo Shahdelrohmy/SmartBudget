@@ -38,6 +38,7 @@ export const keys = {
   savingsPlan: ['savings-plan'],
   summary: (interval, date) => ['summary', interval, date ?? 'today'],
   insights: ['insights'],
+  agentConversations: ['agent-conversations'],
 };
 
 /** Anything that changes money data invalidates every derived view. */

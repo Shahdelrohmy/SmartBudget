@@ -6,6 +6,16 @@ import { aiLimiter } from '../../middleware/rateLimit.js';
 import { serviceUnavailable } from '../../lib/errors.js';
 import { SCOPE_CAPABILITIES } from '../../lib/scopes.js';
 import { signAgentToken } from '../auth/tokens.js';
+import {
+  assertRoom,
+  deleteAllConversations,
+  deleteConversation,
+  findOwned,
+  getConversation,
+  listConversations,
+  recordApproval,
+  recordExchange,
+} from './conversations.service.js';
 
 /**
  * The AI agent (Python / LangGraph, see /agent) runs as a separate service.
@@ -16,6 +26,7 @@ import { signAgentToken } from '../auth/tokens.js';
  * - POST /agent/chat    (alias /agent/ask) browser → backend → agent proxy.
  * - POST /agent/approve resume a request that is waiting for human approval.
  * - GET  /agent/guard   budget-guard report.
+ * - GET/DELETE /agent/conversations[/:id]  saved chat history (per user).
  * - POST /agent/token   mint the caller's own agent token (demos, scripts).
  *
  * The proxy routes need a full user token (an agent token is rejected by
@@ -42,13 +53,14 @@ agentRouter.post('/token', (req, res) => {
   });
 });
 
-async function forward(req, res, path, { method = 'POST', body } = {}) {
+/** Calls the agent service and returns { status, payload } (throws if down). */
+async function callAgent(userId, path, { method = 'POST', body } = {}) {
   let upstream;
   try {
     upstream = await fetch(`${env.AGENT_URL}${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${signAgentToken(req.userId)}`,
+        Authorization: `Bearer ${signAgentToken(userId)}`,
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -62,26 +74,92 @@ async function forward(req, res, path, { method = 'POST', body } = {}) {
   const payload = await upstream.json().catch(() => ({
     error: { code: 'BAD_GATEWAY', message: 'The agent sent an invalid reply.' },
   }));
-  res.status(upstream.status).json(payload);
+  return { status: upstream.status, payload };
 }
 
-const ChatBody = z.object({ message: z.string().trim().min(1).max(2000) });
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid conversation id');
+const ChatBody = z.object({
+  message: z.string().trim().min(1).max(2000),
+  conversationId: objectId.optional(),
+});
 const ApproveBody = z.object({
   thread_id: z.string().min(8).max(64),
   approve: z.boolean(),
+  conversationId: objectId.optional(),
 });
+const IdParams = z.object({ id: objectId });
 
-const chat = async (req, res) =>
-  forward(req, res, '/agent/chat', { body: req.valid.body });
+/**
+ * Chat is saved server-side so history survives reloads and devices. Only
+ * successful exchanges are stored; an agent error is shown but not kept.
+ * The agent itself only ever receives `message` (never the history).
+ */
+const chat = async (req, res) => {
+  const { message, conversationId } = req.valid.body;
+  const convo = conversationId
+    ? await findOwned(req.userId, conversationId)
+    : null;
+  if (convo) assertRoom(convo);
+
+  const { status, payload } = await callAgent(req.userId, '/agent/chat', {
+    body: { message },
+  });
+  if (status !== 200) return res.status(status).json(payload);
+
+  const saved = await recordExchange(req.userId, convo, message, payload);
+  res.json({ ...payload, conversationId: String(saved._id) });
+};
 
 agentRouter.post('/chat', validate({ body: ChatBody }), aiLimiter, chat);
 agentRouter.post('/ask', validate({ body: ChatBody }), aiLimiter, chat);
+
 agentRouter.post(
   '/approve',
   validate({ body: ApproveBody }),
-  async (req, res) =>
-    forward(req, res, '/agent/approve', { body: req.valid.body })
+  async (req, res) => {
+    const { thread_id, approve, conversationId } = req.valid.body;
+    const convo = conversationId
+      ? await findOwned(req.userId, conversationId)
+      : null;
+    if (convo) assertRoom(convo, 1);
+
+    const { status, payload } = await callAgent(req.userId, '/agent/approve', {
+      body: { thread_id, approve },
+    });
+    if (status !== 200 || !convo) return res.status(status).json(payload);
+
+    await recordApproval(convo, thread_id, payload);
+    res.json({ ...payload, conversationId: String(convo._id) });
+  }
 );
-agentRouter.get('/guard', async (req, res) =>
-  forward(req, res, '/agent/guard', { method: 'GET' })
+
+agentRouter.get('/guard', async (req, res) => {
+  const { status, payload } = await callAgent(req.userId, '/agent/guard', {
+    method: 'GET',
+  });
+  res.status(status).json(payload);
+});
+
+// --- saved conversations (the history list) ---
+agentRouter.get('/conversations', async (req, res) => {
+  res.json(await listConversations(req.userId));
+});
+agentRouter.get(
+  '/conversations/:id',
+  validate({ params: IdParams }),
+  async (req, res) => {
+    res.json(await getConversation(req.userId, req.valid.params.id));
+  }
 );
+agentRouter.delete(
+  '/conversations/:id',
+  validate({ params: IdParams }),
+  async (req, res) => {
+    await deleteConversation(req.userId, req.valid.params.id);
+    res.status(204).end();
+  }
+);
+agentRouter.delete('/conversations', async (req, res) => {
+  await deleteAllConversations(req.userId);
+  res.status(204).end();
+});

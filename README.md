@@ -76,6 +76,7 @@ AI is an optional layer on top. It can turn a short note or a receipt photo into
 
 - **Smart Add**: _"Groceries at Costco 84.20 yesterday"_ or a receipt photo becomes a draft transaction you review before saving.
 - **Monthly briefing**: a short summary of trends, risks and suggested next steps, based only on figures calculated by the app.
+- **Agent chat with history**: log transactions or ask about your budget in English or Arabic; past chats are saved per user and can be reopened or deleted.
 - **Graceful fallback**: a built-in parser and rule engine take over whenever AI is unavailable or switched off.
 
 ### Experience

@@ -21,7 +21,19 @@ browser ──► Node backend /api/v1/agent/*  ──► Python agent :8001 ─
 
 Existing: `POST /api/v1/auth/login`, `POST /auth/register`, `GET/POST /expenses`, `GET/POST /incomes`, `GET/PUT /budget`, `GET /analytics/summary`, `POST /ai/parse`, `GET /ai/status`, `GET /ai/insights`.
 Added for the agent: `POST /agent/chat` (alias `/agent/ask`), `POST /agent/approve`, `GET /agent/guard`, `POST /agent/token`, `GET /agent/me`.
+Chat history (saved by the Node backend in MongoDB, per user): `GET /agent/conversations`, `GET /agent/conversations/:id`, `DELETE /agent/conversations/:id`, `DELETE /agent/conversations`. `POST /agent/chat` and `/agent/approve` take an optional `conversationId` and return it; omit it to start a new chat.
 `GET /ai/usage` does **not** exist in this backend (the nearest is `GET /ai/status`), so nothing here depends on it.
+
+### Chat history
+
+The Agent page keeps past chats like other AI apps: a list grouped by Today / Yesterday / Previous 7 days / Older, **New chat**, open, delete one, delete all.
+
+* Stored by the **Node backend** (collection `agentconversations`), not by the Python agent, so it survives agent restarts and follows the user across devices. Every query filters by the signed-in user; another user's id is a plain 404.
+* The agent never receives the history (it gets only the new message), so stored chats cannot leak into prompts.
+* Saved: your messages and the agent's replies, status/escalation info, tool *names* and outcomes. Not saved: tool arguments, tokens, model internals.
+* Only successful exchanges are saved (an "agent is down" error is shown but not kept). A pending approval is saved with the chat, so it can still be approved after a reload.
+* Limits: 200 messages per chat (then "start a new chat"), newest 100 chats per user (older ones are removed). Chats are deleted with the account.
+* Agent-scoped tokens cannot reach these routes (not in the allow-list).
 
 ## 1. Prerequisites
 

@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   Bot,
   Check,
+  History,
   Loader2,
+  MessageSquarePlus,
   SendHorizontal,
   UserRound,
   Wrench,
@@ -20,9 +22,17 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { useConfirm } from '@/components/common/ConfirmDialog';
 import { PageHeader } from '@/components/common/PageHeader';
 import { cn } from '@/lib/utils';
-import { useAgentApproval, useAgentChat } from './api';
+import {
+  fetchConversation,
+  useAgentApproval,
+  useAgentChat,
+  useConversations,
+  useDeleteConversations,
+} from './api';
+import { ConversationList } from './ConversationList';
 
 const EXAMPLES = [
   'Lunch 120',
@@ -34,7 +44,14 @@ const EXAMPLES = [
 const TIER_LABELS = { rules: 'Rules', fast: 'Small model', main: 'Main model' };
 
 let nextId = 1;
-const msg = (props) => ({ id: nextId++, ...props });
+const msg = (props) => ({ id: `local-${nextId++}`, ...props });
+
+const welcome = () => [
+  msg({
+    role: 'agent',
+    text: 'Hi! Tell me what you spent ("Lunch 120"), or ask about your budget ("صرفت كام على المواصلات؟"). Anything else goes to a human.',
+  }),
+];
 
 function ToolCalls({ calls }) {
   if (!calls?.length) return null;
@@ -127,20 +144,67 @@ function Bubble({ message, onApproval, busy }) {
 
 export function AgentPage() {
   const [input, setInput] = useState('');
-  const [messages, setMessages] = useState([
-    msg({
-      role: 'agent',
-      text: 'Hi! Tell me what you spent ("Lunch 120"), or ask about your budget ("صرفت كام على المواصلات؟"). Anything else goes to a human.',
-    }),
-  ]);
+  const [messages, setMessages] = useState(welcome);
+  const [conversationId, setConversationId] = useState(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [opening, setOpening] = useState(false);
   const chat = useAgentChat();
   const approval = useAgentApproval();
+  const history = useConversations();
+  const removal = useDeleteConversations();
+  const confirm = useConfirm();
   const endRef = useRef(null);
-  const busy = chat.isPending || approval.isPending;
+  const busy = chat.isPending || approval.isPending || opening;
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
   }, [messages]);
+
+  const newChat = () => {
+    if (busy) return;
+    setConversationId(null);
+    setMessages(welcome());
+    setShowHistory(false);
+  };
+
+  const openChat = async (id) => {
+    if (busy || id === conversationId) return setShowHistory(false);
+    setOpening(true);
+    try {
+      const convo = await fetchConversation(id);
+      setMessages(convo.messages);
+      setConversationId(convo.id);
+      setShowHistory(false);
+    } catch (error) {
+      setMessages((m) => [...m, errorBubble(error)]);
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  const removeChat = async (convo) => {
+    const ok = await confirm({
+      title: 'Delete this chat?',
+      description: `"${convo.title}" will be permanently removed.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
+    await removal.mutateAsync(convo.id);
+    if (convo.id === conversationId) newChat();
+  };
+
+  const clearHistory = async () => {
+    const ok = await confirm({
+      title: 'Delete all chats?',
+      description: 'Your whole agent history will be permanently removed.',
+      confirmLabel: 'Delete all',
+      destructive: true,
+    });
+    if (!ok) return;
+    await removal.mutateAsync(undefined);
+    newChat();
+  };
 
   const fromResponse = (data) =>
     msg({
@@ -169,15 +233,21 @@ export function AgentPage() {
     if (!message || busy) return;
     setInput('');
     setMessages((m) => [...m, msg({ role: 'user', text: message })]);
-    chat.mutate(message, {
-      onSuccess: (data) => setMessages((m) => [...m, fromResponse(data)]),
-      onError: (error) => setMessages((m) => [...m, errorBubble(error)]),
-    });
+    chat.mutate(
+      { message, conversationId },
+      {
+        onSuccess: (data) => {
+          if (data.conversationId) setConversationId(data.conversationId);
+          setMessages((m) => [...m, fromResponse(data)]);
+        },
+        onError: (error) => setMessages((m) => [...m, errorBubble(error)]),
+      }
+    );
   };
 
   const decide = (message, approve) =>
     approval.mutate(
-      { threadId: message.pending.threadId, approve },
+      { threadId: message.pending.threadId, approve, conversationId },
       {
         onSuccess: (data) =>
           setMessages((m) => [
@@ -192,68 +262,101 @@ export function AgentPage() {
     );
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
       <PageHeader
         title="Agent"
         description="Log transactions and ask about your budget in English or Arabic."
-      />
-      <Card className="flex min-h-[28rem] flex-col">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Bot className="text-primary size-4" /> SmartBudget assistant
-          </CardTitle>
-          <CardDescription>
-            Large amounts and anything outside budgeting are passed to a human.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex-1 space-y-4" aria-live="polite">
-          {messages.map((m) => (
-            <Bubble key={m.id} message={m} onApproval={decide} busy={busy} />
-          ))}
-          {busy && (
-            <div className="text-muted-foreground flex items-center gap-2 text-sm">
-              <Loader2 className="size-4 animate-spin" /> Thinking…
-            </div>
-          )}
-          <div ref={endRef} />
-        </CardContent>
-        <CardFooter className="flex-col items-stretch gap-3">
-          <div className="flex flex-wrap gap-2">
-            {EXAMPLES.map((example) => (
-              <Button
-                key={example}
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() => send(example)}
-                dir="auto"
-              >
-                {example}
-              </Button>
-            ))}
-          </div>
-          <form
-            className="flex gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              send(input);
-            }}
-          >
-            <Input
-              dir="auto"
-              value={input}
-              maxLength={500}
-              onChange={(event) => setInput(event.target.value)}
-              placeholder="Lunch 120 · صرفت كام على المواصلات؟"
-              aria-label="Message to the agent"
-            />
-            <Button type="submit" disabled={busy || !input.trim()}>
-              <SendHorizontal /> Send
+        actions={
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              className="md:hidden"
+              aria-expanded={showHistory}
+              onClick={() => setShowHistory((v) => !v)}
+            >
+              <History /> History
             </Button>
-          </form>
-        </CardFooter>
-      </Card>
+            <Button variant="outline" disabled={busy} onClick={newChat}>
+              <MessageSquarePlus /> New chat
+            </Button>
+          </div>
+        }
+      />
+      <div className="grid gap-6 md:grid-cols-[16rem_1fr]">
+        <aside
+          aria-label="Chat history"
+          className={cn('md:block', showHistory ? 'block' : 'hidden')}
+        >
+          <ConversationList
+            conversations={history.data}
+            loading={history.isPending}
+            error={history.isError}
+            activeId={conversationId}
+            disabled={busy}
+            onOpen={openChat}
+            onDelete={removeChat}
+            onClear={clearHistory}
+          />
+        </aside>
+        <Card className="flex min-h-[28rem] flex-col">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Bot className="text-primary size-4" /> SmartBudget assistant
+            </CardTitle>
+            <CardDescription>
+              Large amounts and anything outside budgeting are passed to a
+              human.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex-1 space-y-4" aria-live="polite">
+            {messages.map((m) => (
+              <Bubble key={m.id} message={m} onApproval={decide} busy={busy} />
+            ))}
+            {busy && (
+              <div className="text-muted-foreground flex items-center gap-2 text-sm">
+                <Loader2 className="size-4 animate-spin" /> Thinking…
+              </div>
+            )}
+            <div ref={endRef} />
+          </CardContent>
+          <CardFooter className="flex-col items-stretch gap-3">
+            <div className="flex flex-wrap gap-2">
+              {EXAMPLES.map((example) => (
+                <Button
+                  key={example}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => send(example)}
+                  dir="auto"
+                >
+                  {example}
+                </Button>
+              ))}
+            </div>
+            <form
+              className="flex gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                send(input);
+              }}
+            >
+              <Input
+                dir="auto"
+                value={input}
+                maxLength={500}
+                onChange={(event) => setInput(event.target.value)}
+                placeholder="Lunch 120 · صرفت كام على المواصلات؟"
+                aria-label="Message to the agent"
+              />
+              <Button type="submit" disabled={busy || !input.trim()}>
+                <SendHorizontal /> Send
+              </Button>
+            </form>
+          </CardFooter>
+        </Card>
+      </div>
     </div>
   );
 }

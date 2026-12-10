@@ -3,7 +3,7 @@ import { Expense, Income } from '../../models/transactions.js';
 import { Budget, IncomeGoal, SavingsPlan } from '../../models/targets.js';
 import { SavingsGoal } from '../../models/Savings.js';
 import { Session } from '../../models/Session.js';
-import { AiInsight, AiUsage } from '../../models/ai.js';
+import { AgentConversation, AiInsight, AiUsage } from '../../models/ai.js';
 import {
   conflict,
   forbidden,
@@ -159,6 +159,7 @@ export async function deleteAccount(userId, password) {
       Session,
       AiInsight,
       AiUsage,
+      AgentConversation,
     ].map((Model) => Model.deleteMany(filter))
   );
   await user.deleteOne();

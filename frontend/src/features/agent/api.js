@@ -1,16 +1,25 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { invalidateFinancialData } from '@/lib/queryClient';
+import { invalidateFinancialData, keys, queryClient } from '@/lib/queryClient';
 
 // Chat goes browser → backend (/api/v1/agent/*, behind normal sign-in) → agent
 // service. The browser never talks to the agent or holds an agent token.
+// The backend also saves every exchange, so history lives on the server.
+const refreshHistory = () =>
+  queryClient.invalidateQueries({ queryKey: keys.agentConversations });
+
 export function useAgentChat() {
   return useMutation({
-    mutationFn: (message) => api.post('/agent/chat', { message }),
+    mutationFn: ({ message, conversationId }) =>
+      api.post(
+        '/agent/chat',
+        conversationId ? { message, conversationId } : { message }
+      ),
     onSuccess: (data) => {
       if (data.tool_calls?.some((t) => t.tool === 'add_transaction')) {
         invalidateFinancialData();
       }
+      refreshHistory();
     },
     meta: { silent: true }, // the page shows the error in the conversation
   });
@@ -18,11 +27,35 @@ export function useAgentChat() {
 
 export function useAgentApproval() {
   return useMutation({
-    mutationFn: ({ threadId, approve }) =>
-      api.post('/agent/approve', { thread_id: threadId, approve }),
+    mutationFn: ({ threadId, approve, conversationId }) =>
+      api.post('/agent/approve', {
+        thread_id: threadId,
+        approve,
+        ...(conversationId ? { conversationId } : {}),
+      }),
     onSuccess: (data) => {
       if (data.status === 'ok') invalidateFinancialData();
+      refreshHistory();
     },
     meta: { silent: true },
+  });
+}
+
+/** The saved chats, newest first: { id, title, updatedAt }[] */
+export function useConversations() {
+  return useQuery({
+    queryKey: keys.agentConversations,
+    queryFn: () => api.get('/agent/conversations'),
+  });
+}
+
+export const fetchConversation = (id) => api.get(`/agent/conversations/${id}`);
+
+/** Delete one chat (id) or every chat (no id). */
+export function useDeleteConversations() {
+  return useMutation({
+    mutationFn: (id) =>
+      api.delete(id ? `/agent/conversations/${id}` : '/agent/conversations'),
+    onSuccess: refreshHistory,
   });
 }

@@ -166,7 +166,8 @@ describe('POST /agent/chat proxy', () => {
       const res = await a
         .post('/api/v1/agent/chat', { message: 'Lunch 120' })
         .expect(200);
-      expect(res.body).toEqual({ status: 'ok', reply: 'hi' });
+      expect(res.body).toMatchObject({ status: 'ok', reply: 'hi' });
+      expect(res.body.conversationId).toMatch(/^[a-f\d]{24}$/);
       const forwarded = seen.auth.split(' ')[1];
       expect(forwarded).not.toBe(a.token);
       expect(jwt.decode(forwarded)).toMatchObject({
