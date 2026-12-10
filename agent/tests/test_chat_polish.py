@@ -182,3 +182,60 @@ def test_no_webhook_by_default(ctx_a, monkeypatch):
     monkeypatch.setattr(escalation, "_spawn", lambda fn, *a: calls.append(a))
     run_chat(ctx_a, "give me advice")
     assert calls == []
+
+
+# --- telegram -------------------------------------------------------------------------------------------
+@pytest.fixture
+def telegram(monkeypatch):
+    """A local server that speaks just enough of the Telegram Bot API."""
+    import json
+    got: list[dict] = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append({"path": self.path, "body": json.loads(self.rfile.read(int(self.headers["Content-Length"])))})
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"ok":true}')
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    s = get_settings()
+    monkeypatch.setattr(s, "telegram_api_base", f"http://127.0.0.1:{srv.server_port}")
+    monkeypatch.setattr(s, "telegram_bot_token", "123456:SECRET-TOKEN")
+    monkeypatch.setattr(s, "telegram_chat_id", "-100777")
+    monkeypatch.setattr(escalation, "_spawn", lambda fn, *a: fn(*a))
+    yield got
+    srv.shutdown()
+
+
+def test_telegram_gets_ticket_reason_and_user_but_not_the_message(ctx_a, telegram):
+    res = run_chat(ctx_a, "give me advice about my secret salary plan")
+    [call] = telegram
+    assert call["path"] == "/bot123456:SECRET-TOKEN/sendMessage"
+    assert call["body"]["chat_id"] == "-100777" and "parse_mode" not in call["body"]
+    assert res["ticket_id"] in call["body"]["text"] and "out_of_scope" in call["body"]["text"]
+    assert "salary" not in call["body"]["text"] and "SECRET-TOKEN" not in call["body"]["text"]
+
+
+def test_telegram_is_not_used_for_pending_approvals_or_without_a_chat_id(ctx_a, telegram, monkeypatch):
+    run_chat(ctx_a, "Lunch 6000")
+    assert telegram == []
+    monkeypatch.setattr(get_settings(), "telegram_chat_id", "")
+    run_chat(ctx_a, "give me advice")
+    assert telegram == []
+
+
+def test_telegram_failure_never_breaks_the_request_or_leaks_the_token(ctx_a, monkeypatch, caplog):
+    s = get_settings()
+    monkeypatch.setattr(s, "telegram_api_base", "http://127.0.0.1:1")
+    monkeypatch.setattr(s, "telegram_bot_token", "123456:SECRET-TOKEN")
+    monkeypatch.setattr(s, "telegram_chat_id", "42")
+    monkeypatch.setattr(escalation, "_spawn", lambda fn, *a: fn(*a))
+    with caplog.at_level("WARNING"):
+        res = run_chat(ctx_a, "give me advice")
+    assert res["status"] == "escalated"
+    assert "telegram notification failed" in caplog.text and "SECRET-TOKEN" not in caplog.text

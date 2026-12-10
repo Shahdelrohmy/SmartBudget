@@ -111,13 +111,25 @@ def _spawn(fn, *args) -> None:
     threading.Thread(target=fn, args=args, daemon=True).start()
 
 
+def _send_telegram(base: str, token: str, chat_id: str, text: str, timeout: float) -> None:
+    # Plain text (no parse_mode), so nothing in `text` can be read as formatting.
+    try:
+        httpx.post(f"{base.rstrip('/')}/bot{token}/sendMessage", json={"chat_id": chat_id, "text": text},
+                   timeout=timeout).raise_for_status()
+    except Exception as e:
+        # Log the error TYPE only: httpx messages contain the URL, and the URL contains the bot token.
+        log.warning("telegram notification failed: %s", type(e).__name__)
+
+
 def _notify(ticket: str, reason: str, user_id: str | None) -> None:
-    """Tell a human, if a webhook is configured. Ticket id and reason only: never the user's message."""
+    """Tell a human on every configured channel. Ticket id, reason and user id only: never the user's message."""
     s = get_settings()
-    if not s.escalation_webhook_url:
-        return
     text = f"SmartBudget escalation {ticket}: {reason} (user {user_id or 'unknown'})"
-    _spawn(_post_webhook, s.escalation_webhook_url, {"text": text}, s.escalation_webhook_timeout_s)
+    if s.escalation_webhook_url:
+        _spawn(_post_webhook, s.escalation_webhook_url, {"text": text}, s.escalation_webhook_timeout_s)
+    if s.telegram_bot_token and s.telegram_chat_id:
+        _spawn(_send_telegram, s.telegram_api_base, s.telegram_bot_token, s.telegram_chat_id, text,
+               s.escalation_webhook_timeout_s)
 
 
 def escalate(*, user_id: str | None, reason: str, request_id: str | None, detail: dict | None = None,

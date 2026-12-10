@@ -31,6 +31,7 @@ Chat history (saved by the Node backend in MongoDB, per user): `GET /agent/conve
 * **"spent 74"** (no description) is not guessed as "Other": the agent asks *what it was for* and saves nothing until you answer with a description ("Spent 74 on transport"). One undescribed item in a batch holds the whole batch.
 * **Tickets.** Every escalation writes a ticket row to the audit log. `GET /agent/tickets` (proxied as `GET /api/v1/agent/tickets`) returns the caller's own tickets with a status: `open` (sent to a human), `pending_approval`, `approved`, `rejected`. The Agent page has a **Tickets** button for it.
 * **Notifying a human.** There is no admin inbox (the app has no roles). Set `ESCALATION_WEBHOOK_URL` in `agent/.env` to a Slack-compatible incoming webhook and every escalation posts `ticket id, reason, user id` there. It never includes the user's message, runs in the background, times out after 3 s and can never fail a request. Pending approvals do not ping it (the user approves those themselves).
+* **Telegram** works the same way: create a bot with @BotFather, put its token in `TELEGRAM_BOT_TOKEN`, send the bot a message, open `https://api.telegram.org/bot<TOKEN>/getUpdates`, and put `chat.id` in `TELEGRAM_CHAT_ID`. Each escalation then arrives as a plain-text message (`ticket, reason, user id`). The token is a secret: it lives only in `.env`, and failures are logged by error type only because the request URL contains it.
 
 ### Chat history
 

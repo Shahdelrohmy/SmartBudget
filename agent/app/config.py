@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     # Optional Slack-compatible webhook that is pinged for every escalation (ticket id + reason only).
     escalation_webhook_url: str = ""
     escalation_webhook_timeout_s: float = 3.0
+    # Optional Telegram bot: every escalation is sent to this chat (ticket id + reason + user id only).
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    telegram_api_base: str = "https://api.telegram.org"
 
     high_risk_amount: float = 5000.0
     confidence_threshold: float = 0.7
